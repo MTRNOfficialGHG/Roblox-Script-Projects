@@ -1,6 +1,7 @@
 --[[
     MTRN Projects V1
     Complete - Info + Player + ESP + Combat + Fling + Visuals + Utility + More Scripts
+    FIXED VERSION - Bugs 1,2,3,5 + c00lkidd Overhaul
 --]]
 
 local Players          = game:GetService("Players")
@@ -9,6 +10,7 @@ local UserInputService = game:GetService("UserInputService")
 local Stats            = game:GetService("Stats")
 local TweenService     = game:GetService("TweenService")
 local Lighting         = game:GetService("Lighting")
+local TextChatService  = game:GetService("TextChatService")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -318,6 +320,9 @@ end
 MTRN.getHumanoid = getHumanoid
 MTRN.getHRP = getHRP
 
+-- ═══════════════════════════════════════════════════════════
+-- 🔧 FIX 2: createToggle feuert jetzt Callback beim Init
+-- ═══════════════════════════════════════════════════════════
 local function createToggle(parent, defaultValue, callback)
     local toggle = Instance.new("TextButton")
     toggle.Size = UDim2.new(0, 44, 0, 22)
@@ -348,6 +353,11 @@ local function createToggle(parent, defaultValue, callback)
         if not silent and callback then callback(state) end
     end
     toggle.MouseButton1Click:Connect(function() set(not state) end)
+
+    -- ✅ FIX 2: Callback auch beim Init feuern wenn Default = true
+    if state and callback then
+        task.defer(function() callback(true) end)
+    end
 
     return { Instance = toggle, Get = function() return state end, Set = set }
 end
@@ -471,7 +481,6 @@ local capturingField = nil
 
 UserInputService.InputBegan:Connect(function(input, gpe)
     if gpe then return end
-    -- CONTROLLER SUPPORT: Erlaubt Keyboard & Gamepad
     if input.UserInputType ~= Enum.UserInputType.Keyboard and not input.UserInputType.Name:find("Gamepad") then return end
     if capturingField then return end
     for _, entry in ipairs(keybindRegistry) do
@@ -512,7 +521,6 @@ local function createKeybind(parent, defaultKey, callback)
 
     UserInputService.InputBegan:Connect(function(input, gpe)
         if not isCapturing() then return end
-        -- CONTROLLER SUPPORT
         if input.UserInputType ~= Enum.UserInputType.Keyboard and not input.UserInputType.Name:find("Gamepad") then return end
         if input.KeyCode == Enum.KeyCode.Escape then
             capturingField = nil
@@ -611,7 +619,6 @@ local function createFeature(parent, opts)
     return { Frame = feature, Toggle = toggle, Slider = slider, Keybind = keybind }
 end
 
--- Helper für den Cycle Button (Körperteil, Farbe)
 local function createCycleFeature(parent, opts)
     local feature = Instance.new("Frame")
     feature.Size = UDim2.new(1, 0, 0, 32)
@@ -649,7 +656,6 @@ local function createCycleFeature(parent, opts)
     return { Frame = feature, Button = btn }
 end
 
--- Helper für einklappbare Sektionen (Accordion)
 local function createCollapsibleSection(parent, titleText, isOpen)
     local section = Instance.new("Frame")
     section.Size = UDim2.new(1, 0, 0, 0)
@@ -875,16 +881,44 @@ do
         end)
     end
 
-    local hooked = {}
-    local function hookPlayer(plr)
-        if hooked[plr] then return end
-        hooked[plr] = true
-        plr.Chatted:Connect(function(message)
-            addChatLog(plr.Name, message, plr == LocalPlayer)
+    -- ═══════════════════════════════════════════════════════════
+    -- ✅ FIX 5: Chat-Logger mit TextChatService Support
+    -- ═══════════════════════════════════════════════════════════
+    local function hookChat()
+        local ok, isNewChat = pcall(function()
+            return TextChatService.ChatVersion == Enum.ChatVersion.TextChatService
         end)
+
+        if ok and isNewChat then
+            -- Neuer TextChatService
+            TextChatService.MessageReceived:Connect(function(msg)
+                local source = msg.TextSource
+                if source then
+                    local plr = Players:GetPlayerByUserId(source.UserId)
+                    local isLocal = plr == LocalPlayer
+                    local name = source.Name or (plr and plr.Name) or "Unknown"
+                    addChatLog(name, msg.Text, isLocal)
+                else
+                    addChatLog("System", msg.Text, false)
+                end
+            end)
+            addChatLog("System", "Chat logger started (TextChatService).", false)
+        else
+            -- Legacy Chat
+            local hooked = {}
+            local function hookPlayer(plr)
+                if hooked[plr] then return end
+                hooked[plr] = true
+                plr.Chatted:Connect(function(message)
+                    addChatLog(plr.Name, message, plr == LocalPlayer)
+                end)
+            end
+            for _, p in ipairs(Players:GetPlayers()) do hookPlayer(p) end
+            Players.PlayerAdded:Connect(hookPlayer)
+            addChatLog("System", "Chat logger started (Legacy Chat).", false)
+        end
     end
-    for _, p in ipairs(Players:GetPlayers()) do hookPlayer(p) end
-    Players.PlayerAdded:Connect(hookPlayer)
+    hookChat()
 
     ClearBtn.MouseButton1Click:Connect(function()
         for _, child in ipairs(ChatScroll:GetChildren()) do
@@ -892,8 +926,6 @@ do
         end
         logCount = 0
     end)
-
-    addChatLog("System", "Chat logger started.", false)
 end
 
 -- ═══════════════════════════════════════════════════════════
@@ -1486,7 +1518,6 @@ do
 
         local height = onScreen and math.abs(botScreen.Y - topScreen.Y) or 0
 
-        -- Tracers Fix
         if espState.tracers then
             local camPos = camera.CFrame.Position
             local camCF  = camera.CFrame
@@ -1812,11 +1843,11 @@ do
 
     local aimbotConfig = {
         Enabled = false,
-        Mode = "Keybind", -- "Always" | "Keybind"
+        Mode = "Keybind",
         Keybind = Enum.UserInputType.MouseButton2,
         Smoothing = 0.5,
         Radius = 150,
-        ShowFOV = false, -- Standardmäßig AUS
+        ShowFOV = false,
         FOVColor = Color3.fromRGB(255, 255, 255),
         WallCheck = true,
         TeamCheck = true,
@@ -1836,7 +1867,6 @@ do
     }
     local currentColorIndex = 1
 
-    -- Drawing FOV Circle
     local aimbotFOVCircle = nil
     if typeof(Drawing) == "table" then
         aimbotFOVCircle = Drawing.new("Circle")
@@ -1849,7 +1879,6 @@ do
         aimbotFOVCircle.Visible = false
     end
 
-    -- Custom Keybind Button (unterstützt Maus + Tastatur + Controller)
     local function createAimbotKeybind(parent, defaultBind, callback)
         local btn = Instance.new("TextButton")
         btn.Size = UDim2.new(0, 70, 0, 22)
@@ -1889,7 +1918,6 @@ do
 
         UserInputService.InputBegan:Connect(function(input, gpe)
             if not isCapturing() then return end
-            -- CONTROLLER SUPPORT
             if gpe and (input.UserInputType == Enum.UserInputType.Keyboard or input.UserInputType.Name:find("Gamepad")) then return end
             
             if input.KeyCode == Enum.KeyCode.Escape then
@@ -1919,10 +1947,8 @@ do
         end)
     end
 
-    -- UI Building for Aimbot mit Collapsible Section (Standardmäßig zugeklappt!)
     local aimbotSection = createCollapsibleSection(combatScroll, "Aimbot", false)
 
-    -- HIER WURDE DER KEYBIND ENTFERNT:
     createFeature(aimbotSection, {
         Label = "Aimbot",
         Toggle = true,
@@ -1930,7 +1956,6 @@ do
         OnToggle = function(on) aimbotConfig.Enabled = on end,
     }).Frame.LayoutOrder = 1
 
-    -- Modus Button (Always vs Keybind)
     local modeRow = Instance.new("Frame")
     modeRow.Size = UDim2.new(1, 0, 0, 32)
     modeRow.BackgroundTransparency = 1
@@ -1961,7 +1986,6 @@ do
     modeBtn.Parent = modeRow
     Instance.new("UICorner", modeBtn).CornerRadius = UDim.new(0, 6)
 
-    -- Keybind Row
     local keybindRow = Instance.new("Frame")
     keybindRow.Size = UDim2.new(1, 0, 0, 32)
     keybindRow.BackgroundTransparency = 1
@@ -2058,7 +2082,6 @@ do
     })
     boneCycle.Frame.LayoutOrder = 10
 
-    -- Aimbot Input Logic (Unterstützt jetzt auch Gamepad da der Keybind ein Enum.KeyCode sein kann)
     UserInputService.InputBegan:Connect(function(input, gpe)
         if listeningForKey then return end
         if input.UserInputType == aimbotConfig.Keybind or input.KeyCode == aimbotConfig.Keybind then
@@ -2071,7 +2094,6 @@ do
         end
     end)
 
-    -- Core Aimbot Logic
     local rayParams = RaycastParams.new()
     rayParams.FilterType = Enum.RaycastFilterType.Exclude
 
@@ -2147,7 +2169,6 @@ do
     end
 
     RunService:BindToRenderStep("SmartTargetingAssist", Enum.RenderPriority.Camera.Value + 1, function(dt)
-        -- FOV-Kreis (Sichtbarkeit an Toggle + ShowFOV gebunden)
         if aimbotFOVCircle then
             local center = getAimCenter()
             aimbotFOVCircle.Position = center
@@ -2168,7 +2189,6 @@ do
         if not camera then return end
 
         local goal = CFrame.lookAt(camera.CFrame.Position, target.Position)
-        -- Smoother Berechnung: 1 = instant, 0 = fast nichts
         local alpha = 1 - (aimbotConfig.Smoothing * 0.97) ^ (dt * 60)
         camera.CFrame = camera.CFrame:Lerp(goal, alpha)
     end)
@@ -2785,7 +2805,7 @@ do
 end
 
 -- ═══════════════════════════════════════════════════════════
--- 👁️ VISUALS TAB
+-- 👁️ VISUALS TAB (mit c00lkidd Overhaul + Fix 1 & 3)
 -- ═══════════════════════════════════════════════════════════
 do
     local visualsContainer = MTRN.pages["Visuals"].container
@@ -3064,70 +3084,173 @@ do
         if visState.xray then applyXrayToPart(obj) end
     end)
 
+    -- ═══════════════════════════════════════════════════════════
+    -- 🎨 C00LKIDD MODE — OVERHAUL
+    -- Ersetzt jetzt: Skybox, Shirts, Pants, Decals, Textures,
+    -- MeshParts, SpecialMeshes, SurfaceAppearances UND BaseParts
+    -- ═══════════════════════════════════════════════════════════
     local C00LKIDD_TEXTURE = "rbxassetid://8408806737"
+    local ALL_FACES = {
+        Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left,
+        Enum.NormalId.Right, Enum.NormalId.Top, Enum.NormalId.Bottom
+    }
 
     local function applyTextureToObject(obj)
         pcall(function()
             if obj:IsA("Decal") or obj:IsA("Texture") then
                 if visState.textureCache[obj] == nil then
-                    visState.textureCache[obj] = obj.Texture
+                    visState.textureCache[obj] = { kind = "Texture", val = obj.Texture }
                 end
                 obj.Texture = C00LKIDD_TEXTURE
             elseif obj:IsA("MeshPart") then
                 if visState.textureCache[obj] == nil then
-                    visState.textureCache[obj] = obj.TextureID
+                    visState.textureCache[obj] = { kind = "MeshPart", val = obj.TextureID }
                 end
                 obj.TextureID = C00LKIDD_TEXTURE
             elseif obj:IsA("SpecialMesh") then
                 if visState.textureCache[obj] == nil then
-                    visState.textureCache[obj] = obj.TextureId
+                    visState.textureCache[obj] = { kind = "SpecialMesh", val = obj.TextureId }
                 end
                 obj.TextureId = C00LKIDD_TEXTURE
             elseif obj:IsA("SurfaceAppearance") then
                 if visState.textureCache[obj] == nil then
-                    visState.textureCache[obj] = obj.ColorMap
+                    visState.textureCache[obj] = { kind = "SurfaceAppearance", val = obj.ColorMap }
                 end
                 obj.ColorMap = C00LKIDD_TEXTURE
+            elseif obj:IsA("Shirt") then
+                if visState.textureCache[obj] == nil then
+                    visState.textureCache[obj] = { kind = "Shirt", val = obj.ShirtTemplate }
+                end
+                obj.ShirtTemplate = C00LKIDD_TEXTURE
+            elseif obj:IsA("Pants") then
+                if visState.textureCache[obj] == nil then
+                    visState.textureCache[obj] = { kind = "Pants", val = obj.PantsTemplate }
+                end
+                obj.PantsTemplate = C00LKIDD_TEXTURE
+            elseif obj:IsA("BasePart") then
+                if visState.textureCache[obj] == nil then
+                    local texList = {}
+                    for _, face in ipairs(ALL_FACES) do
+                        local tex = Instance.new("Texture")
+                        tex.Face = face
+                        tex.Texture = C00LKIDD_TEXTURE
+                        tex.StudsPerTileU = 4
+                        tex.StudsPerTileV = 4
+                        tex.Parent = obj
+                        table.insert(texList, tex)
+                    end
+                    visState.textureCache[obj] = { kind = "BasePart", textures = texList }
+                end
             end
         end)
     end
 
+    local function removeTextureFromObject(obj)
+        local entry = visState.textureCache[obj]
+        if not entry then return end
+        pcall(function()
+            if entry.kind == "Texture" and obj.Parent then obj.Texture = entry.val
+            elseif entry.kind == "MeshPart" and obj.Parent then obj.TextureID = entry.val
+            elseif entry.kind == "SpecialMesh" and obj.Parent then obj.TextureId = entry.val
+            elseif entry.kind == "SurfaceAppearance" and obj.Parent then obj.ColorMap = entry.val
+            elseif entry.kind == "Shirt" and obj.Parent then obj.ShirtTemplate = entry.val
+            elseif entry.kind == "Pants" and obj.Parent then obj.PantsTemplate = entry.val
+            elseif entry.kind == "BasePart" then
+                for _, tex in ipairs(entry.textures) do
+                    if tex and tex.Parent then tex:Destroy() end
+                end
+            end
+        end)
+        visState.textureCache[obj] = nil
+    end
+
+    local function applyC00lkiddSky()
+        pcall(function()
+            local sky = Lighting:FindFirstChildOfClass("Sky")
+            local created = false
+            if not sky then
+                sky = Instance.new("Sky")
+                sky.Parent = Lighting
+                created = true
+            end
+            visState.textureCache["__sky__"] = {
+                kind = "Sky",
+                created = created,
+                Bk = sky.SkyboxBk, Dn = sky.SkyboxDn, Ft = sky.SkyboxFt,
+                Lf = sky.SkyboxLf, Rt = sky.SkyboxRt, Up = sky.SkyboxUp,
+                CelestialBodiesShown = sky.CelestialBodiesShown,
+            }
+            sky.SkyboxBk = C00LKIDD_TEXTURE
+            sky.SkyboxDn = C00LKIDD_TEXTURE
+            sky.SkyboxFt = C00LKIDD_TEXTURE
+            sky.SkyboxLf = C00LKIDD_TEXTURE
+            sky.SkyboxRt = C00LKIDD_TEXTURE
+            sky.SkyboxUp = C00LKIDD_TEXTURE
+            sky.CelestialBodiesShown = false
+        end)
+    end
+
+    local function removeC00lkiddSky()
+        local entry = visState.textureCache["__sky__"]
+        if not entry then return end
+        pcall(function()
+            local sky = Lighting:FindFirstChildOfClass("Sky")
+            if sky then
+                if entry.created then
+                    sky:Destroy()
+                else
+                    sky.SkyboxBk = entry.Bk
+                    sky.SkyboxDn = entry.Dn
+                    sky.SkyboxFt = entry.Ft
+                    sky.SkyboxLf = entry.Lf
+                    sky.SkyboxRt = entry.Rt
+                    sky.SkyboxUp = entry.Up
+                    sky.CelestialBodiesShown = entry.CelestialBodiesShown
+                end
+            end
+        end)
+        visState.textureCache["__sky__"] = nil
+    end
+
     local function applyC00lkidd()
         visState.textureCache = {}
+        applyC00lkiddSky()
         for _, obj in ipairs(workspace:GetDescendants()) do
             applyTextureToObject(obj)
         end
     end
 
     local function removeC00lkidd()
-        for obj, t in pairs(visState.textureCache) do
-            if obj and obj.Parent then
-                pcall(function()
-                    if obj:IsA("Decal") or obj:IsA("Texture") then
-                        obj.Texture = t
-                    elseif obj:IsA("MeshPart") then
-                        obj.TextureID = t
-                    elseif obj:IsA("SpecialMesh") then
-                        obj.TextureId = t
-                    elseif obj:IsA("SurfaceAppearance") then
-                        obj.ColorMap = t
-                    end
-                end)
+        removeC00lkiddSky()
+        local cache = visState.textureCache
+        visState.textureCache = {}
+        for obj, entry in pairs(cache) do
+            if obj ~= "__sky__" and obj and obj.Parent then
+                visState.textureCache[obj] = entry
+                removeTextureFromObject(obj)
             end
         end
         visState.textureCache = {}
     end
 
-    createFeature(visualsScroll, {
+    -- ✅ FIX 1: c00lkiddFeature speichern damit Anti-Lag den Toggle korrekt zurücksetzen kann
+    local c00lkiddFeature = createFeature(visualsScroll, {
         Label = "c00lkidd Mode", Toggle = true,
         OnToggle = function(on)
             visState.c00lkidd = on
             if on then applyC00lkidd() else removeC00lkidd() end
         end,
-    }).Frame.LayoutOrder = 5
+    })
+    c00lkiddFeature.Frame.LayoutOrder = 5
 
     workspace.DescendantAdded:Connect(function(obj)
         if visState.c00lkidd then applyTextureToObject(obj) end
+    end)
+
+    Lighting.ChildAdded:Connect(function(obj)
+        if visState.c00lkidd and obj:IsA("Sky") then
+            applyC00lkiddSky()
+        end
     end)
 
     Players.PlayerAdded:Connect(function(plr)
@@ -3184,9 +3307,9 @@ do
     Instance.new("UICorner", antiLagBtn).CornerRadius = UDim.new(0, 6)
 
     antiLagBtn.MouseButton1Click:Connect(function()
-        if visState.c00lkidd then
-            removeC00lkidd()
-            visState.c00lkidd = false
+        -- ✅ FIX 1: c00lkidd sauber deaktivieren (UI bleibt sync)
+        if visState.c00lkidd and c00lkiddFeature.Toggle then
+            c00lkiddFeature.Toggle.Set(false)
         end
 
         antiLagBtn.Text = "Reloading..."
@@ -3217,13 +3340,14 @@ do
         end)
     end)
 
+    -- ✅ FIX 3: 1e9 statt math.huge (Roblox-kompatibel)
     createFeature(visualsScroll, {
         Label = "No FOG", Toggle = true,
         OnToggle = function(on)
             visState.nofog = on
             if on then
-                Lighting.FogStart = math.huge
-                Lighting.FogEnd = math.huge
+                Lighting.FogStart = 1e9
+                Lighting.FogEnd = 1e9
             else
                 Lighting.FogStart = visState.origFogStart
                 Lighting.FogEnd = visState.origFogEnd
