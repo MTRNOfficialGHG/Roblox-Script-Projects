@@ -1,7 +1,7 @@
 --[[
     MTRN Projects V1
     Full Version: Info + Player + ESP + Combat + Fling + Visuals + Utility + More Scripts
-    FIXED: Bugs 1,2,3,5 + c00lkidd Overhaul + Resize + Loading Animation
+    FIXED: Bugs 1,2,3,5 + c00lkidd Overhaul (Decals) + Resize + 4s Loading + Game Name API
 --]]
 
 local Players          = game:GetService("Players")
@@ -11,6 +11,7 @@ local Stats            = game:GetService("Stats")
 local TweenService     = game:GetService("TweenService")
 local Lighting         = game:GetService("Lighting")
 local TextChatService  = game:GetService("TextChatService")
+local MarketplaceService = game:GetService("MarketplaceService")
 
 local LocalPlayer = Players.LocalPlayer
 
@@ -50,8 +51,11 @@ local MTRN = {
 }
 
 -- ═══════════════════════════════════════════════════════════
--- 🎬 LOADING SCREEN
+-- 🎬 LOADING SCREEN (MIN 4 SECONDS + GAME NAME FALLBACK)
 -- ═══════════════════════════════════════════════════════════
+local LOADING_START = tick()
+local MIN_LOADING_TIME = 4
+
 local LoadingGui = Instance.new("ScreenGui")
 LoadingGui.Name = "MTRN_Loading"
 LoadingGui.ResetOnSpawn = false
@@ -97,13 +101,29 @@ local loadingGame = Instance.new("TextLabel")
 loadingGame.Size = UDim2.new(1, -40, 0, 18)
 loadingGame.Position = UDim2.new(0, 20, 0, 48)
 loadingGame.BackgroundTransparency = 1
-loadingGame.Text = game.Name ~= "" and game.Name or "Unknown Game"
 loadingGame.Font = Enum.Font.Gotham
 loadingGame.TextSize = 12
 loadingGame.TextColor3 = COLORS.SubText
 loadingGame.TextXAlignment = Enum.TextXAlignment.Left
 loadingGame.TextTruncate = Enum.TextTruncate.AtEnd
 loadingGame.Parent = LoadingFrame
+
+local initialName = (game.Name and game.Name ~= "" and game.Name) or "Unknown Game"
+loadingGame.Text = initialName
+
+task.spawn(function()
+    local isPlaceholder = (initialName == "" or initialName == "Place"
+        or initialName:lower():find("baseplate") == 1
+        or initialName:lower():find("place") == 1)
+    local ok, info = pcall(function()
+        return MarketplaceService:GetProductInfo(game.PlaceId)
+    end)
+    if ok and info and info.Name and info.Name ~= "" then
+        if isPlaceholder or info.Name ~= initialName then
+            loadingGame.Text = info.Name
+        end
+    end
+end)
 
 local progressBg = Instance.new("Frame")
 progressBg.Size = UDim2.new(1, -40, 0, 8)
@@ -1935,8 +1955,8 @@ do
                 if bp:IsA("BasePart") and not SKIP_NAMES[bp.Name] then
                     local sp, on = cam:WorldToViewportPoint(bp.Position)
                     if on then
-                        local d = (Vector2.new(sp.X, sp.Y) - center).Magnitude
-                        if d < dist then dist = d end
+                        local dd = (Vector2.new(sp.X, sp.Y) - center).Magnitude
+                        if dd < dist then dist = dd end
                     end
                 end
             end
@@ -2376,7 +2396,7 @@ end
 setProgress(80, "Visuals + c00lkidd...")
 
 -- ═══════════════════════════════════════════════════════════
--- 👁️ VISUALS TAB (mit c00lkidd Overhaul - Decals statt Textures)
+-- 👁️ VISUALS TAB (c00lkidd mit Decals - skalierend)
 -- ═══════════════════════════════════════════════════════════
 do
     local vc = MTRN.pages["Visuals"].container
@@ -2585,7 +2605,7 @@ do
     workspace.DescendantAdded:Connect(function(obj) if visState.xray then applyXrayToPart(obj) end end)
 
     -- ═══════════════════════════════════════════════════════════
-    -- 🎨 C00LKIDD MODE OVERHAUL — jetzt mit Decals (1x pro Face, skaliert mit Part)
+    -- 🎨 C00LKIDD MODE — Decals (skaliert mit Part-Größe, KEIN Tiling)
     -- ═══════════════════════════════════════════════════════════
     local C00LKIDD_TEXTURE = "rbxassetid://8408806737"
     local ALL_FACES = {
@@ -2626,8 +2646,7 @@ do
                 end
                 obj.PantsTemplate = C00LKIDD_TEXTURE
             elseif obj:IsA("BasePart") then
-                -- Decals: stretchen sich automatisch auf volle Face-Größe
-                -- Große Parts = große Textur, kleine Parts = kleine Textur, KEIN Tiling
+                -- DECALS: 1x pro Face, stretcht auf volle Face-Größe, skaliert mit Part
                 if visState.textureCache[obj] == nil then
                     local decals = {}
                     for _, face in ipairs(ALL_FACES) do
@@ -3074,7 +3093,7 @@ do
 end
 
 -- ═══════════════════════════════════════════════════════════
--- TITLE HUE ANIMATION (optimized: 2 frames per update)
+-- TITLE HUE ANIMATION (alle 2 Frames für Performance)
 -- ═══════════════════════════════════════════════════════════
 do
     local currentHue = 0
@@ -3152,8 +3171,20 @@ do
 end
 
 -- ═══════════════════════════════════════════════════════════
--- 🎬 FINALIZE LOADING → REVEAL MAIN
+-- ⏱️ MINIMUM 4 SECOND LOADING (smooth progress pad)
 -- ═══════════════════════════════════════════════════════════
+local elapsed = tick() - LOADING_START
+local remaining = MIN_LOADING_TIME - elapsed
+
+if remaining > 0 then
+    local steps = math.max(8, math.floor(remaining / 0.1))
+    for i = 1, steps do
+        local pct = 94 + (6 * i / steps)
+        setProgress(pct, i < steps and "Finishing up..." or "Ready!")
+        task.wait(remaining / steps)
+    end
+end
+
 setProgress(100, "Ready!")
 task.wait(0.3)
 
