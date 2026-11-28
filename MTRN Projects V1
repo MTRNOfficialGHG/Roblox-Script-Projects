@@ -2,6 +2,7 @@
     MTRN Projects V1
     Full Version: Info + Player + ESP + Combat + Fling + Visuals + Utility + More Scripts
     FIXED: Bugs 1,2,3,5 + c00lkidd Overhaul (Decals) + Resize + 4s Loading + Game Name API
+    NEW: Notifications, Player Detection, Coords Overlay, Floating Platform, Server Hop
 --]]
 
 local Players          = game:GetService("Players")
@@ -19,7 +20,7 @@ if game.CoreGui:FindFirstChild("MTRN_UI") then game.CoreGui.MTRN_UI:Destroy() en
 if game.CoreGui:FindFirstChild("MTRN_Loading") then game.CoreGui.MTRN_Loading:Destroy() end
 
 -- ═══════════════════════════════════════════════════════════
--- 🎬 ANIMATION CONFIG (Future-proof: Disabled/Minimal/Normal/Enhanced)
+-- 🎬 ANIMATION CONFIG (Future-proof)
 -- ═══════════════════════════════════════════════════════════
 local ANIM_LEVELS = { Disabled = 0, Minimal = 0.5, Normal = 1.0, Enhanced = 1.4 }
 local ANIM_CURRENT = "Normal"
@@ -51,7 +52,7 @@ local MTRN = {
 }
 
 -- ═══════════════════════════════════════════════════════════
--- 🎬 LOADING SCREEN (MIN 4 SECONDS + GAME NAME FALLBACK)
+-- 🎬 LOADING SCREEN
 -- ═══════════════════════════════════════════════════════════
 local LOADING_START = tick()
 local MIN_LOADING_TIME = 4
@@ -161,7 +162,7 @@ end
 setProgress(0, "Starting...")
 
 -- ═══════════════════════════════════════════════════════════
--- MAIN GUI (hidden until loading done)
+-- MAIN GUI
 -- ═══════════════════════════════════════════════════════════
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "MTRN_UI"
@@ -275,7 +276,7 @@ do
 end
 
 -- ═══════════════════════════════════════════════════════════
--- 🔧 MINIMIZE + RESIZE SYSTEM
+-- 🔧 MINIMIZE + RESIZE
 -- ═══════════════════════════════════════════════════════════
 local isMinimized = false
 local currentNormalSize = UDim2.new(0.45, 0, 0.7, 0)
@@ -849,6 +850,412 @@ end
 MTRN.createFeature = createFeature
 MTRN.createSlider = createSlider
 MTRN.createKeybind = createKeybind
+
+-- ═══════════════════════════════════════════════════════════
+-- 🔔 NOTIFICATION SYSTEM
+-- ═══════════════════════════════════════════════════════════
+local NotifyFrame = Instance.new("Frame")
+NotifyFrame.Size = UDim2.new(0, 300, 1, -20)
+NotifyFrame.Position = UDim2.new(1, -310, 0, 10)
+NotifyFrame.BackgroundTransparency = 1
+NotifyFrame.ZIndex = 50
+NotifyFrame.Parent = ScreenGui
+
+local NotifyList = Instance.new("UIListLayout")
+NotifyList.Padding = UDim.new(0, 8)
+NotifyList.VerticalAlignment = Enum.VerticalAlignment.Top
+NotifyList.SortOrder = Enum.SortOrder.LayoutOrder
+NotifyList.Parent = NotifyFrame
+
+local NOTIFY_COLORS = {
+    Join  = Color3.fromRGB(80, 180, 100),
+    Leave = Color3.fromRGB(200, 70, 70),
+    Warn  = Color3.fromRGB(230, 180, 60),
+    Info  = Color3.fromRGB(90, 130, 200),
+}
+local notifyOrderCounter = 0
+
+function MTRN.Notify(title, message, notifyType)
+    notifyOrderCounter += 1
+    local accent = NOTIFY_COLORS[notifyType or "Info"] or NOTIFY_COLORS.Info
+
+    local toast = Instance.new("Frame")
+    toast.Size = UDim2.new(1, 0, 0, 52)
+    toast.BackgroundColor3 = COLORS.TopBar
+    toast.BackgroundTransparency = 0.05
+    toast.BorderSizePixel = 0
+    toast.ZIndex = 51
+    toast.LayoutOrder = notifyOrderCounter
+    toast.Parent = NotifyFrame
+    Instance.new("UICorner", toast).CornerRadius = UDim.new(0, 8)
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = accent
+    stroke.Thickness = 1
+    stroke.Transparency = 0.4
+    stroke.Parent = toast
+
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(0, 4, 0.75, 0)
+    bar.Position = UDim2.new(0, 0, 0.5, 0)
+    bar.AnchorPoint = Vector2.new(0, 0.5)
+    bar.BackgroundColor3 = accent
+    bar.BorderSizePixel = 0
+    bar.ZIndex = 52
+    bar.Parent = toast
+    Instance.new("UICorner", bar).CornerRadius = UDim.new(0, 2)
+
+    local titleLbl = Instance.new("TextLabel")
+    titleLbl.Size = UDim2.new(1, -22, 0, 18)
+    titleLbl.Position = UDim2.new(0, 14, 0, 6)
+    titleLbl.BackgroundTransparency = 1
+    titleLbl.Text = title
+    titleLbl.Font = Enum.Font.GothamBold
+    titleLbl.TextSize = 12
+    titleLbl.TextColor3 = accent
+    titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    titleLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    titleLbl.ZIndex = 52
+    titleLbl.Parent = toast
+
+    local msgLbl = Instance.new("TextLabel")
+    msgLbl.Size = UDim2.new(1, -22, 0, 24)
+    msgLbl.Position = UDim2.new(0, 14, 0, 24)
+    msgLbl.BackgroundTransparency = 1
+    msgLbl.Text = message
+    msgLbl.Font = Enum.Font.Gotham
+    msgLbl.TextSize = 11
+    msgLbl.TextColor3 = COLORS.Text
+    msgLbl.TextXAlignment = Enum.TextXAlignment.Left
+    msgLbl.TextTruncate = Enum.TextTruncate.AtEnd
+    msgLbl.ZIndex = 52
+    msgLbl.Parent = toast
+
+    toast.Position = UDim2.new(1, 0, 0, 0)
+    TweenService:Create(toast, TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+        Position = UDim2.new(0, 0, 0, 0)
+    }):Play()
+
+    task.delay(4.5, function()
+        if toast and toast.Parent then
+            local ft = TweenService:Create(toast, TweenInfo.new(0.4), { BackgroundTransparency = 1 })
+            ft:Play()
+            TweenService:Create(titleLbl, TweenInfo.new(0.4), { TextTransparency = 1 }):Play()
+            TweenService:Create(msgLbl, TweenInfo.new(0.4), { TextTransparency = 1 }):Play()
+            TweenService:Create(bar, TweenInfo.new(0.4), { BackgroundTransparency = 1 }):Play()
+            TweenService:Create(stroke, TweenInfo.new(0.4), { Transparency = 1 }):Play()
+            ft.Completed:Connect(function()
+                if toast and toast.Parent then toast:Destroy() end
+            end)
+        end
+    end)
+end
+
+Players.PlayerAdded:Connect(function(plr)
+    if plr == LocalPlayer then return end
+    MTRN.Notify("Player Joined", "@" .. plr.Name .. " joined the game", "Join")
+end)
+
+Players.PlayerRemoving:Connect(function(plr)
+    if plr == LocalPlayer then return end
+    MTRN.Notify("Player Left", "@" .. plr.Name .. " left the game", "Leave")
+end)
+
+-- ═══════════════════════════════════════════════════════════
+-- 🎯 PLAYER DETECTION
+-- ═══════════════════════════════════════════════════════════
+local detectConfig = {
+    enabled = false,
+    checkSpeed = true,
+    checkRotVel = true,
+    checkFling = true,
+    speedThreshold = 500,
+    rotThreshold = 200,
+    flingThreshold = 2000,
+}
+local detectCooldown = {}
+local DETECT_COOLDOWN_TIME = 8
+
+task.spawn(function()
+    while ScreenGui.Parent do
+        task.wait(0.3)
+        if not detectConfig.enabled then continue end
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr == LocalPlayer then continue end
+            local ch = plr.Character
+            if not ch then continue end
+            local hrp = ch:FindFirstChild("HumanoidRootPart")
+            if not hrp then continue end
+            local now = tick()
+            if detectCooldown[plr] and (now - detectCooldown[plr]) < DETECT_COOLDOWN_TIME then continue end
+
+            local vel = hrp.AssemblyLinearVelocity.Magnitude
+            local rotVel = hrp.AssemblyAngularVelocity.Magnitude
+
+            local triggered = false
+            local reason = ""
+
+            if detectConfig.checkFling and vel > detectConfig.flingThreshold then
+                triggered = true
+                reason = "possible fling (velocity " .. math.floor(vel) .. ")"
+            elseif detectConfig.checkSpeed and vel > detectConfig.speedThreshold then
+                triggered = true
+                reason = "abnormal speed (" .. math.floor(vel) .. " studs/s)"
+            elseif detectConfig.checkRotVel and rotVel > detectConfig.rotThreshold then
+                triggered = true
+                reason = "abnormal rotation (" .. math.floor(rotVel) .. " rad/s)"
+            end
+
+            if triggered then
+                detectCooldown[plr] = now
+                MTRN.Notify("⚠ Suspicious Player", "@" .. plr.Name .. " — " .. reason, "Warn")
+            end
+        end
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════
+-- 📍 COORDS OVERLAY
+-- ═══════════════════════════════════════════════════════════
+local coordsEnabled = false
+local coordsOverlay = Instance.new("Frame")
+coordsOverlay.Size = UDim2.new(0, 200, 0, 36)
+coordsOverlay.Position = UDim2.new(0.5, -100, 0, 15)
+coordsOverlay.BackgroundColor3 = Color3.fromRGB(15, 18, 25)
+coordsOverlay.BackgroundTransparency = 0.25
+coordsOverlay.BorderSizePixel = 0
+coordsOverlay.Visible = false
+coordsOverlay.Active = true
+coordsOverlay.Draggable = true
+coordsOverlay.Parent = ScreenGui
+Instance.new("UICorner", coordsOverlay).CornerRadius = UDim.new(0, 6)
+
+local coordsLabel = Instance.new("TextLabel")
+coordsLabel.Size = UDim2.new(1, 0, 1, 0)
+coordsLabel.BackgroundTransparency = 1
+coordsLabel.Text = "Position: 0, 0, 0"
+coordsLabel.Font = Enum.Font.GothamBold
+coordsLabel.TextSize = 13
+coordsLabel.TextColor3 = Color3.new(1, 1, 1)
+coordsLabel.Parent = coordsOverlay
+
+MTRN.SetCoordsOverlay = function(on)
+    coordsEnabled = on
+    coordsOverlay.Visible = on
+end
+
+RunService.RenderStepped:Connect(function()
+    if not coordsEnabled then return end
+    local hrp = getHRP()
+    if hrp then
+        local p = hrp.Position
+        coordsLabel.Text = string.format("Position: %.0f, %.0f, %.0f", p.X, p.Y, p.Z)
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════
+-- 🛸 FLOATING PLATFORM
+-- ═══════════════════════════════════════════════════════════
+local floatState = {
+    enabled = false,
+    platform = nil,
+    yOffset = -3.5,
+    targetY = 0,
+    upKey = Enum.KeyCode.E,
+    downKey = Enum.KeyCode.Q,
+}
+
+local floatMiniUI = Instance.new("Frame")
+floatMiniUI.Size = UDim2.new(0, 170, 0, 130)
+floatMiniUI.Position = UDim2.new(1, -190, 0.5, -65)
+floatMiniUI.BackgroundColor3 = COLORS.Background
+floatMiniUI.BackgroundTransparency = 0.05
+floatMiniUI.BorderSizePixel = 0
+floatMiniUI.Visible = false
+floatMiniUI.Active = true
+floatMiniUI.Draggable = true
+floatMiniUI.Parent = ScreenGui
+Instance.new("UICorner", floatMiniUI).CornerRadius = UDim.new(0, 8)
+
+local floatMiniTitle = Instance.new("TextLabel")
+floatMiniTitle.Size = UDim2.new(1, -10, 0, 22)
+floatMiniTitle.Position = UDim2.new(0, 10, 0, 4)
+floatMiniTitle.BackgroundTransparency = 1
+floatMiniTitle.Text = "🛸 Floating Platform"
+floatMiniTitle.Font = Enum.Font.GothamBold
+floatMiniTitle.TextSize = 12
+floatMiniTitle.TextColor3 = COLORS.Accent
+floatMiniTitle.TextXAlignment = Enum.TextXAlignment.Left
+floatMiniTitle.Parent = floatMiniUI
+
+local floatUpBtn = Instance.new("TextButton")
+floatUpBtn.Size = UDim2.new(0.44, 0, 0, 34)
+floatUpBtn.Position = UDim2.new(0, 10, 0, 30)
+floatUpBtn.BackgroundColor3 = COLORS.Green
+floatUpBtn.BorderSizePixel = 0
+floatUpBtn.Text = "▲ Up"
+floatUpBtn.Font = Enum.Font.GothamBold
+floatUpBtn.TextSize = 13
+floatUpBtn.TextColor3 = Color3.new(1, 1, 1)
+floatUpBtn.AutoButtonColor = false
+floatUpBtn.Parent = floatMiniUI
+Instance.new("UICorner", floatUpBtn).CornerRadius = UDim.new(0, 6)
+
+local floatDownBtn = Instance.new("TextButton")
+floatDownBtn.Size = UDim2.new(0.44, 0, 0, 34)
+floatDownBtn.Position = UDim2.new(0.52, 4, 0, 30)
+floatDownBtn.BackgroundColor3 = COLORS.Red
+floatDownBtn.BorderSizePixel = 0
+floatDownBtn.Text = "▼ Down"
+floatDownBtn.Font = Enum.Font.GothamBold
+floatDownBtn.TextSize = 13
+floatDownBtn.TextColor3 = Color3.new(1, 1, 1)
+floatDownBtn.AutoButtonColor = false
+floatDownBtn.Parent = floatMiniUI
+Instance.new("UICorner", floatDownBtn).CornerRadius = UDim.new(0, 6)
+
+local function makeFloatKeyBtn(text, pos)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0.44, 0, 0, 26)
+    b.Position = pos
+    b.BackgroundColor3 = COLORS.Row
+    b.BorderSizePixel = 0
+    b.Text = text
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = 11
+    b.TextColor3 = COLORS.SubText
+    b.AutoButtonColor = false
+    b.Parent = floatMiniUI
+    Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
+    return b
+end
+local floatUpKeyBtn = makeFloatKeyBtn("Key: E", UDim2.new(0, 10, 0, 70))
+local floatDownKeyBtn = makeFloatKeyBtn("Key: Q", UDim2.new(0.52, 4, 0, 70))
+
+local floatCloseBtn = Instance.new("TextButton")
+floatCloseBtn.Size = UDim2.new(1, -20, 0, 22)
+floatCloseBtn.Position = UDim2.new(0, 10, 1, -28)
+floatCloseBtn.BackgroundColor3 = COLORS.Row
+floatCloseBtn.BorderSizePixel = 0
+floatCloseBtn.Text = "Hide (toggle in Utility to re-open)"
+floatCloseBtn.Font = Enum.Font.GothamBold
+floatCloseBtn.TextSize = 10
+floatCloseBtn.TextColor3 = COLORS.SubText
+floatCloseBtn.AutoButtonColor = false
+floatCloseBtn.Parent = floatMiniUI
+Instance.new("UICorner", floatCloseBtn).CornerRadius = UDim.new(0, 6)
+
+local function removeFloatPlatform()
+    if floatState.platform then
+        floatState.platform:Destroy()
+        floatState.platform = nil
+    end
+    floatMiniUI.Visible = false
+end
+
+local function createFloatPlatform()
+    removeFloatPlatform()
+    local hrp = getHRP()
+    if not hrp then return end
+
+    floatState.targetY = hrp.Position.Y + floatState.yOffset
+
+    local platform = Instance.new("Part")
+    platform.Size = Vector3.new(9, 1, 9)
+    platform.Anchored = true
+    platform.CanCollide = true
+    platform.Transparency = 1
+    platform.Material = Enum.Material.SmoothPlastic
+    platform.Parent = workspace
+    floatState.platform = platform
+
+    floatMiniUI.Visible = true
+
+    task.spawn(function()
+        while floatState.enabled and floatState.platform and floatState.platform.Parent do
+            local root = getHRP()
+            if root then
+                local p = root.Position
+                floatState.platform.CFrame = CFrame.new(p.X, floatState.targetY, p.Z)
+            end
+            RunService.RenderStepped:Wait()
+        end
+    end)
+end
+
+MTRN.SetFloatPlatform = function(on)
+    floatState.enabled = on
+    if on then
+        createFloatPlatform()
+    else
+        removeFloatPlatform()
+    end
+end
+
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(1.5)
+    if floatState.enabled then
+        createFloatPlatform()
+    end
+end)
+
+floatUpBtn.MouseButton1Click:Connect(function()
+    if floatState.enabled then floatState.targetY += 2.5 end
+end)
+floatDownBtn.MouseButton1Click:Connect(function()
+    if floatState.enabled then floatState.targetY -= 2.5 end
+end)
+
+local floatCapturing = nil
+local function makeBindHandler(btn, stateKey)
+    btn.MouseButton1Click:Connect(function()
+        floatCapturing = stateKey
+        btn.Text = "..."
+        btn.BackgroundColor3 = COLORS.Accent
+    end)
+end
+makeBindHandler(floatUpKeyBtn, "up")
+makeBindHandler(floatDownKeyBtn, "down")
+
+UserInputService.InputBegan:Connect(function(input, gpe)
+    if floatCapturing then
+        if input.UserInputType == Enum.UserInputType.Keyboard then
+            if input.KeyCode == Enum.KeyCode.Escape then
+                floatUpKeyBtn.Text = "Key: " .. floatState.upKey.Name
+                floatDownKeyBtn.Text = "Key: " .. floatState.downKey.Name
+                floatUpKeyBtn.BackgroundColor3 = COLORS.Row
+                floatDownKeyBtn.BackgroundColor3 = COLORS.Row
+                floatCapturing = nil
+                return
+            end
+            if floatCapturing == "up" then
+                floatState.upKey = input.KeyCode
+                floatUpKeyBtn.Text = "Key: " .. input.KeyCode.Name
+                floatUpKeyBtn.BackgroundColor3 = COLORS.Row
+            else
+                floatState.downKey = input.KeyCode
+                floatDownKeyBtn.Text = "Key: " .. input.KeyCode.Name
+                floatDownKeyBtn.BackgroundColor3 = COLORS.Row
+            end
+            floatCapturing = nil
+            return
+        end
+    end
+
+    if gpe then return end
+    if not floatState.enabled then return end
+    if input.KeyCode == floatState.upKey then
+        floatState.targetY += 2.5
+    elseif input.KeyCode == floatState.downKey then
+        floatState.targetY -= 2.5
+    end
+end)
+
+floatCloseBtn.MouseButton1Click:Connect(function()
+    floatMiniUI.Visible = false
+end)
+
+MTRN.FloatState = floatState
 
 -- ═══════════════════════════════════════════════════════════
 -- 📋 INFO TAB
@@ -2396,7 +2803,7 @@ end
 setProgress(80, "Visuals + c00lkidd...")
 
 -- ═══════════════════════════════════════════════════════════
--- 👁️ VISUALS TAB (c00lkidd mit Decals - skalierend)
+-- 👁️ VISUALS TAB
 -- ═══════════════════════════════════════════════════════════
 do
     local vc = MTRN.pages["Visuals"].container
@@ -2604,9 +3011,6 @@ do
 
     workspace.DescendantAdded:Connect(function(obj) if visState.xray then applyXrayToPart(obj) end end)
 
-    -- ═══════════════════════════════════════════════════════════
-    -- 🎨 C00LKIDD MODE — Decals (skaliert mit Part-Größe, KEIN Tiling)
-    -- ═══════════════════════════════════════════════════════════
     local C00LKIDD_TEXTURE = "rbxassetid://8408806737"
     local ALL_FACES = {
         Enum.NormalId.Front, Enum.NormalId.Back, Enum.NormalId.Left,
@@ -2646,7 +3050,6 @@ do
                 end
                 obj.PantsTemplate = C00LKIDD_TEXTURE
             elseif obj:IsA("BasePart") then
-                -- DECALS: 1x pro Face, stretcht auf volle Face-Größe, skaliert mit Part
                 if visState.textureCache[obj] == nil then
                     local decals = {}
                     for _, face in ipairs(ALL_FACES) do
@@ -2831,26 +3234,279 @@ end
 setProgress(90, "Utility + scripts...")
 
 -- ═══════════════════════════════════════════════════════════
--- 🧰 UTILITY TAB (Placeholder)
+-- 🧰 UTILITY TAB (mit Collapsibles)
 -- ═══════════════════════════════════════════════════════════
 do
     local uc = MTRN.pages["Utility"].container
-    local us = Instance.new("ScrollingFrame")
-    us.Size = UDim2.new(1, 0, 1, 0)
-    us.BackgroundTransparency = 1; us.BorderSizePixel = 0
-    us.ScrollBarThickness = 4; us.ScrollBarImageColor3 = Color3.fromRGB(80, 90, 110)
-    us.CanvasSize = UDim2.new(0, 0, 0, 0); us.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    us.Parent = uc
-    local ul = Instance.new("UIListLayout"); ul.Padding = UDim.new(0, 10)
-    ul.SortOrder = Enum.SortOrder.LayoutOrder; ul.Parent = us
-    local up = Instance.new("UIPadding")
-    up.PaddingRight = UDim.new(0, 6); up.PaddingBottom = UDim.new(0, 8)
-    up.Parent = us
-    local ph = Instance.new("TextLabel")
-    ph.Size = UDim2.new(1, 0, 0, 20); ph.BackgroundTransparency = 1
-    ph.Text = "Utility features coming soon..."; ph.Font = Enum.Font.Gotham
-    ph.TextSize = 13; ph.TextColor3 = COLORS.SubText
-    ph.TextXAlignment = Enum.TextXAlignment.Left; ph.Parent = us
+
+    local utScroll = Instance.new("ScrollingFrame")
+    utScroll.Size = UDim2.new(1, 0, 1, 0)
+    utScroll.BackgroundTransparency = 1
+    utScroll.BorderSizePixel = 0
+    utScroll.ScrollBarThickness = 4
+    utScroll.ScrollBarImageColor3 = Color3.fromRGB(80, 90, 110)
+    utScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    utScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    utScroll.Parent = uc
+
+    local utLayout = Instance.new("UIListLayout")
+    utLayout.Padding = UDim.new(0, 10)
+    utLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    utLayout.Parent = utScroll
+
+    local utPad = Instance.new("UIPadding")
+    utPad.PaddingRight = UDim.new(0, 6)
+    utPad.PaddingBottom = UDim.new(0, 8)
+    utPad.Parent = utScroll
+
+    local function makeActionBtn(parent, label, color, callback, order)
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 32)
+        row.BackgroundTransparency = 1
+        row.LayoutOrder = order
+        row.Parent = parent
+
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -120, 1, 0)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = label
+        lbl.Font = Enum.Font.GothamMedium
+        lbl.TextSize = 13
+        lbl.TextColor3 = COLORS.Text
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = row
+
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0, 110, 0, 24)
+        btn.Position = UDim2.new(1, 0, 0.5, -12)
+        btn.AnchorPoint = Vector2.new(1, 0)
+        btn.BackgroundColor3 = color
+        btn.BorderSizePixel = 0
+        btn.Text = "Run"
+        btn.Font = Enum.Font.GothamBold
+        btn.TextSize = 11
+        btn.TextColor3 = Color3.new(1, 1, 1)
+        btn.AutoButtonColor = false
+        btn.Parent = row
+        Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+        btn.MouseButton1Click:Connect(callback)
+        return btn
+    end
+
+    -- ═══════════════════════ SESSION ═══════════════════════
+    local sessionSec = createCollapsibleSection(utScroll, "Session", true)
+    sessionSec.Parent.LayoutOrder = 1
+
+    makeActionBtn(sessionSec, "Rejoin Server", COLORS.Accent, function()
+        MTRN.Notify("Rejoin", "Rejoining current server...", "Info")
+        task.wait(0.8)
+        game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
+    end, 1)
+
+    local serverHopModes = { "Random", "Small", "Large" }
+    local serverHopModeIdx = 1
+    local hopCycle = createCycleFeature(sessionSec, {
+        Label = "Server Hop Mode",
+        InitialText = serverHopModes[1],
+        OnCycle = function(btn)
+            serverHopModeIdx = serverHopModeIdx % #serverHopModes + 1
+            btn.Text = serverHopModes[serverHopModeIdx]
+        end,
+    })
+    hopCycle.Frame.LayoutOrder = 2
+
+    makeActionBtn(sessionSec, "Hop to Server", COLORS.Green, function()
+        local mode = serverHopModes[serverHopModeIdx]
+        MTRN.Notify("Server Hop", "Finding " .. mode:lower() .. " server...", "Info")
+        task.spawn(function()
+            local TeleportService = game:GetService("TeleportService")
+            local HttpService = game:GetService("HttpService")
+
+            if mode == "Random" then
+                task.wait(0.5)
+                TeleportService:Teleport(game.PlaceId, LocalPlayer)
+                return
+            end
+
+            local api = "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?limit=100"
+            local ok, res = pcall(function() return game:HttpGet(api) end)
+            if not ok or not res then
+                MTRN.Notify("Server Hop", "Failed to fetch server list", "Warn")
+                return
+            end
+
+            local ok2, data = pcall(function() return HttpService:JSONDecode(res) end)
+            if not ok2 or not data or not data.data then
+                MTRN.Notify("Server Hop", "Invalid server data", "Warn")
+                return
+            end
+
+            local candidates = {}
+            for _, server in ipairs(data.data) do
+                if server.id and server.id ~= game.JobId and server.playing then
+                    if mode == "Small" and server.playing > 0 and server.playing <= 5 then
+                        table.insert(candidates, server.id)
+                    elseif mode == "Large" and server.playing >= 15 then
+                        table.insert(candidates, server.id)
+                    end
+                end
+            end
+
+            if #candidates == 0 then
+                MTRN.Notify("Server Hop", "No " .. mode:lower() .. " server found (using random)", "Warn")
+                task.wait(1)
+                TeleportService:Teleport(game.PlaceId, LocalPlayer)
+                return
+            end
+
+            local chosen = candidates[math.random(1, #candidates)]
+            MTRN.Notify("Server Hop", "Joining server (" .. #candidates .. " candidates)", "Info")
+            task.wait(0.5)
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, chosen, LocalPlayer)
+        end)
+    end, 3)
+
+    makeActionBtn(sessionSec, "Copy Job-ID", COLORS.Row, function()
+        local jobId = game.JobId
+        local ok = pcall(function()
+            if setclipboard then setclipboard(jobId) end
+        end)
+        if ok and setclipboard then
+            MTRN.Notify("Copied", "Job-ID: " .. jobId:sub(1, 8) .. "...", "Info")
+        else
+            MTRN.Notify("Copy", jobId, "Info")
+        end
+    end, 4)
+
+    -- ═══════════════════════ CHARACTER ═══════════════════════
+    local charSec = createCollapsibleSection(utScroll, "Character", false)
+    charSec.Parent.LayoutOrder = 2
+
+    local antiAfkEnabled = false
+    local antiAfkFeature = createFeature(charSec, {
+        Label = "Anti-AFK",
+        SubLabel = "Prevents idle kick",
+        Toggle = true,
+        OnToggle = function(on) antiAfkEnabled = on end,
+    })
+    antiAfkFeature.Frame.LayoutOrder = 1
+
+    task.spawn(function()
+        while ScreenGui.Parent do
+            task.wait(55)
+            if antiAfkEnabled then
+                pcall(function()
+                    local vu = Instance.new("VirtualUser")
+                    vu.Parent = game:GetService("VirtualUser")
+                    vu:CaptureController()
+                    vu:ClickButton2(Vector2.new())
+                end)
+            end
+        end
+    end)
+
+    makeActionBtn(charSec, "Reset Character", COLORS.Red, function()
+        local ch = LocalPlayer.Character
+        if ch then
+            local h = ch:FindFirstChildOfClass("Humanoid")
+            if h then h.Health = 0 end
+        end
+    end, 2)
+
+    -- ═══════════════════ POSITION & PLATFORM ═══════════════════
+    local posSec = createCollapsibleSection(utScroll, "Position & Platform", false)
+    posSec.Parent.LayoutOrder = 3
+
+    local coordsFeature = createFeature(posSec, {
+        Label = "Coords Overlay",
+        SubLabel = "Draggable X, Y, Z display",
+        Toggle = true,
+        OnToggle = function(on)
+            if MTRN.SetCoordsOverlay then MTRN.SetCoordsOverlay(on) end
+        end,
+    })
+    coordsFeature.Frame.LayoutOrder = 1
+
+    local floatFeature = createFeature(posSec, {
+        Label = "Floating Platform",
+        SubLabel = "Spawn a solid platform under you",
+        Toggle = true,
+        OnToggle = function(on)
+            if MTRN.SetFloatPlatform then MTRN.SetFloatPlatform(on) end
+        end,
+    })
+    floatFeature.Frame.LayoutOrder = 2
+
+    local floatShowBtn = Instance.new("TextButton")
+    floatShowBtn.Size = UDim2.new(1, 0, 0, 24)
+    floatShowBtn.BackgroundColor3 = COLORS.Row
+    floatShowBtn.BorderSizePixel = 0
+    floatShowBtn.Text = "Show Floating Controls"
+    floatShowBtn.Font = Enum.Font.GothamBold
+    floatShowBtn.TextSize = 11
+    floatShowBtn.TextColor3 = COLORS.SubText
+    floatShowBtn.AutoButtonColor = false
+    floatShowBtn.LayoutOrder = 3
+    floatShowBtn.Parent = posSec
+    Instance.new("UICorner", floatShowBtn).CornerRadius = UDim.new(0, 6)
+    floatShowBtn.MouseButton1Click:Connect(function()
+        if floatMiniUI then floatMiniUI.Visible = true end
+    end)
+
+    -- ═══════════════════ PLAYER DETECTION ═══════════════════
+    local detectSec = createCollapsibleSection(utScroll, "Player Detection", false)
+    detectSec.Parent.LayoutOrder = 4
+
+    createFeature(detectSec, {
+        Label = "Enable Detection",
+        SubLabel = "Monitor other players for cheats",
+        Toggle = true,
+        OnToggle = function(on) detectConfig.enabled = on end,
+    }).Frame.LayoutOrder = 1
+
+    createFeature(detectSec, {
+        Label = "Fling Detection",
+        Toggle = true, ToggleDefault = true,
+        OnToggle = function(on) detectConfig.checkFling = on end,
+    }).Frame.LayoutOrder = 2
+
+    createFeature(detectSec, {
+        Label = "Speed Detection",
+        Toggle = true, ToggleDefault = true,
+        OnToggle = function(on) detectConfig.checkSpeed = on end,
+    }).Frame.LayoutOrder = 3
+
+    createFeature(detectSec, {
+        Label = "RotVelocity Detection",
+        Toggle = true, ToggleDefault = true,
+        OnToggle = function(on) detectConfig.checkRotVel = on end,
+    }).Frame.LayoutOrder = 4
+
+    -- ═══════════════════ UI SETTINGS ═══════════════════
+    local uiSec = createCollapsibleSection(utScroll, "UI Settings", false)
+    uiSec.Parent.LayoutOrder = 5
+
+    local transparencyFeature = createFeature(uiSec, {
+        Label = "Background Transparency",
+        SubLabel = "0 = solid, 90 = ghost mode",
+        Toggle = false,
+        Slider = { 0, 90, 0 },
+        OnSlider = function(v)
+            local alpha = v / 100
+            Main.BackgroundTransparency = alpha
+            TopBar.BackgroundTransparency = alpha
+            Sidebar.BackgroundTransparency = alpha
+        end,
+    })
+    transparencyFeature.Frame.LayoutOrder = 1
+
+    makeActionBtn(uiSec, "Reset UI Position", COLORS.Row, function()
+        Main.Position = UDim2.new(0, 20, 0, 20)
+        Main.Size = UDim2.new(0.45, 0, 0.7, 0)
+        if not isMinimized then
+            currentNormalSize = UDim2.new(0.45, 0, 0.7, 0)
+        end
+    end, 2)
 end
 
 setProgress(94, "Script hub...")
@@ -3093,7 +3749,7 @@ do
 end
 
 -- ═══════════════════════════════════════════════════════════
--- TITLE HUE ANIMATION (alle 2 Frames für Performance)
+-- TITLE HUE ANIMATION
 -- ═══════════════════════════════════════════════════════════
 do
     local currentHue = 0
@@ -3171,7 +3827,7 @@ do
 end
 
 -- ═══════════════════════════════════════════════════════════
--- ⏱️ MINIMUM 4 SECOND LOADING (smooth progress pad)
+-- ⏱️ MINIMUM 4 SECOND LOADING
 -- ═══════════════════════════════════════════════════════════
 local elapsed = tick() - LOADING_START
 local remaining = MIN_LOADING_TIME - elapsed
@@ -3188,7 +3844,6 @@ end
 setProgress(100, "Ready!")
 task.wait(0.3)
 
--- Fade to black overlay
 local FadeOut = Instance.new("Frame")
 FadeOut.Size = UDim2.new(1, 0, 1, 0)
 FadeOut.BackgroundColor3 = Color3.new(0, 0, 0)
@@ -3199,7 +3854,6 @@ FadeOut.Parent = LoadingGui
 TweenService:Create(FadeOut, TweenInfo.new(0.25), { BackgroundTransparency = 0 }):Play()
 task.wait(0.28)
 
--- Destroy loading, show main GUI at slightly smaller scale
 LoadingGui:Destroy()
 MTRN.LoadingGui = nil
 
@@ -3210,7 +3864,6 @@ TweenService:Create(Main, TweenInfo.new(animTime(0.4), Enum.EasingStyle.Quad, En
     Size = FINAL_SIZE
 }):Play()
 
--- Fade from black overlay on Main GUI
 local FadeIn = Instance.new("Frame")
 FadeIn.Size = UDim2.new(1, 0, 1, 0)
 FadeIn.BackgroundColor3 = Color3.new(0, 0, 0)
