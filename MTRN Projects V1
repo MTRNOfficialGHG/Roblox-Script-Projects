@@ -3,7 +3,7 @@
     Full Version: Info + Player + ESP + Combat + Fling + Visuals + Utility + More Scripts
     FIXED: Bugs 1,2,3,5 + c00lkidd Overhaul (Decals) + Resize + 4s Loading + Game Name API
     NEW: Notifications, Player Detection, Coords Overlay, Floating Platform, Server Hop,
-         Rewind System, Join/Leave Toggle
+         Rewind System (hold-to-rewind), Join/Leave Toggle, Join by Job-ID
 --]]
 
 local Players          = game:GetService("Players")
@@ -949,7 +949,6 @@ function MTRN.Notify(title, message, notifyType)
     end)
 end
 
--- Join/Leave Notification Gate (toggleable)
 MTRN.JoinLeaveNotifyEnabled = true
 
 Players.PlayerAdded:Connect(function(plr)
@@ -965,13 +964,14 @@ Players.PlayerRemoving:Connect(function(plr)
 end)
 
 -- ═══════════════════════════════════════════════════════════
--- ⏪ REWIND SYSTEM
+-- ⏪ REWIND SYSTEM (Hold-to-Rewind)
 -- ═══════════════════════════════════════════════════════════
 local rewindState = {
     enabled = false,
     recording = false,
     playing = false,
     frames = {},
+    pointer = 0,
     maxDuration = 60,
     playbackSpeed = 1.2,
     playConn = nil,
@@ -989,7 +989,7 @@ rewindBtn.TextSize = 26
 rewindBtn.TextColor3 = Color3.new(1, 1, 1)
 rewindBtn.AutoButtonColor = false
 rewindBtn.Visible = false
-rewindBtn.Draggable = true
+rewindBtn.Active = true
 rewindBtn.ZIndex = 60
 rewindBtn.Parent = ScreenGui
 Instance.new("UICorner", rewindBtn).CornerRadius = UDim.new(1, 0)
@@ -1000,122 +1000,73 @@ rewindStroke.Thickness = 2
 rewindStroke.Transparency = 0.3
 rewindStroke.Parent = rewindBtn
 
-local function stopRewindPlayback()
-    if rewindState.playConn then
-        rewindState.playConn:Disconnect()
-        rewindState.playConn = nil
-    end
-    rewindState.playing = false
-    rewindBtn.BackgroundColor3 = COLORS.Accent
-    if rewindState.enabled then rewindBtn.Visible = true end
+local function resetRewindRecording()
+    rewindState.frames = {}
+    rewindState.pointer = 0
+    rewindState.recording = true
 end
 
 local function startRewindPlayback()
+    if not rewindState.enabled then return end
+    if #rewindState.frames < 2 then return end
     if rewindState.playing then return end
-    if #rewindState.frames < 5 then
-        MTRN.Notify("Rewind", "Not enough recorded movement", "Warn")
+
+    rewindState.playing = true
+    rewindState.recording = false
+    rewindState.pointer = #rewindState.frames
+
+    rewindBtn.BackgroundColor3 = COLORS.Green
+end
+
+local function stopRewindPlayback()
+    if not rewindState.playing then return end
+    rewindState.playing = false
+    rewindBtn.BackgroundColor3 = COLORS.Accent
+
+    if rewindState.enabled then
+        resetRewindRecording()
+    end
+end
+
+RunService.Heartbeat:Connect(function(dt)
+    if not rewindState.playing then return end
+    if not rewindState.enabled then
+        stopRewindPlayback()
         return
     end
 
     local hrp = getHRP()
-    local hum = getHumanoid()
-    local myChar = LocalPlayer.Character
-    if not hrp or not hum or not myChar then return end
-
-    rewindState.playing = true
-    rewindState.recording = false
-    rewindBtn.BackgroundColor3 = COLORS.Green
-
-    local origPlatformStand = hum.PlatformStand
-    local origCanCollide = {}
-
-    hum.PlatformStand = true
-    hrp.AssemblyLinearVelocity = Vector3.zero
-    hrp.AssemblyAngularVelocity = Vector3.zero
-
-    for _, part in ipairs(myChar:GetDescendants()) do
-        if part:IsA("BasePart") then
-            origCanCollide[part] = part.CanCollide
-            part.CanCollide = false
-        end
+    if not hrp then
+        stopRewindPlayback()
+        return
     end
 
-    for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
-        track:Stop(0)
+    local framesToMove = rewindState.playbackSpeed * 60 * dt
+    rewindState.pointer -= framesToMove
+
+    if rewindState.pointer <= 1 then
+        rewindState.pointer = 1
+        local firstFrame = rewindState.frames[1]
+        if firstFrame then hrp.CFrame = firstFrame.cf end
+        rewindBtn.BackgroundColor3 = COLORS.Accent
+        rewindState.playing = false
+        if rewindState.enabled then resetRewindRecording() end
+        MTRN.Notify("Rewind", "Reached beginning", "Info")
+        return
     end
 
-    local frames = rewindState.frames
-    local endT = frames[#frames].t
-    local startT = frames[1].t
-    local totalDuration = endT - startT
-
-    MTRN.Notify("Rewind", string.format("Rewinding %.1fs at %.2fx", totalDuration, rewindState.playbackSpeed), "Info")
-
-    local playbackStart = tick()
-    local pointer = #frames
-
-    rewindState.playConn = RunService.Heartbeat:Connect(function()
-        if not rewindState.playing then
-            if rewindState.playConn then rewindState.playConn:Disconnect(); rewindState.playConn = nil end
-            return
+    local idx = math.max(1, math.floor(rewindState.pointer))
+    local frame = rewindState.frames[idx]
+    if frame then
+        hrp.CFrame = frame.cf
+        local prevIdx = math.max(1, idx - 1)
+        local prevFrame = rewindState.frames[prevIdx]
+        if prevFrame and prevFrame ~= frame then
+            local vel = (frame.cf.Position - prevFrame.cf.Position) * 60
+            hrp.AssemblyLinearVelocity = vel
         end
-
-        local curHrp = getHRP()
-        local curHum = getHumanoid()
-        if not curHrp or not curHum then
-            stopRewindPlayback()
-            return
-        end
-
-        local elapsed = (tick() - playbackStart) * rewindState.playbackSpeed
-        local targetT = endT - elapsed
-
-        if targetT <= startT then
-            curHrp.CFrame = frames[1].cf
-            curHum.PlatformStand = origPlatformStand
-            for part, cc in pairs(origCanCollide) do
-                if part and part.Parent then part.CanCollide = cc end
-            end
-            stopRewindPlayback()
-
-            if rewindState.enabled then
-                rewindState.frames = {}
-                rewindState.recording = true
-                rewindBtn.Visible = true
-            end
-            MTRN.Notify("Rewind", "Playback complete", "Info")
-            return
-        end
-
-        while pointer > 1 and frames[pointer].t > targetT do
-            pointer -= 1
-        end
-
-        local frame = frames[pointer]
-        if frame then
-            curHrp.CFrame = frame.cf
-            curHrp.AssemblyLinearVelocity = Vector3.zero
-            curHrp.AssemblyAngularVelocity = Vector3.zero
-        end
-    end)
-end
-
-local function startRewindRecording()
-    if rewindState.recording then return end
-    rewindState.frames = {}
-    rewindState.recording = true
-end
-
-local function stopRewindFeature()
-    stopRewindPlayback()
-    rewindState.recording = false
-    rewindState.enabled = false
-    rewindState.frames = {}
-    rewindBtn.Visible = false
-end
-
-rewindBtn.Activated:Connect(function()
-    startRewindPlayback()
+        hrp.AssemblyAngularVelocity = Vector3.zero
+    end
 end)
 
 RunService.Heartbeat:Connect(function()
@@ -1131,12 +1082,53 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
+local rewindDragStart = nil
+local rewindDragStartPos = nil
+local rewindIsDragging = false
+
+rewindBtn.InputBegan:Connect(function(input)
+    if input.UserInputType ~= Enum.UserInputType.MouseButton1
+       and input.UserInputType ~= Enum.UserInputType.Touch then return end
+    rewindDragStart = input.Position
+    rewindDragStartPos = rewindBtn.Position
+    rewindIsDragging = false
+    startRewindPlayback()
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if not rewindDragStart then return end
+    if input.UserInputType ~= Enum.UserInputType.MouseMovement
+       and input.UserInputType ~= Enum.UserInputType.Touch then return end
+    local delta = input.Position - rewindDragStart
+    if math.abs(delta.X) > 8 or math.abs(delta.Y) > 8 then
+        rewindIsDragging = true
+    end
+    if rewindIsDragging then
+        rewindBtn.Position = UDim2.new(
+            0, rewindDragStartPos.X.Offset + delta.X,
+            0, rewindDragStartPos.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if not rewindDragStart then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+       or input.UserInputType == Enum.UserInputType.Touch then
+        rewindDragStart = nil
+        rewindIsDragging = false
+        stopRewindPlayback()
+    end
+end)
+
 LocalPlayer.CharacterAdded:Connect(function()
     task.wait(1)
-    stopRewindPlayback()
+    if rewindState.playing then
+        rewindState.playing = false
+        rewindBtn.BackgroundColor3 = COLORS.Accent
+    end
     if rewindState.enabled then
-        rewindState.frames = {}
-        rewindState.recording = true
+        resetRewindRecording()
         rewindBtn.Visible = true
     end
 end)
@@ -1144,18 +1136,40 @@ end)
 MTRN.SetRewindEnabled = function(on)
     rewindState.enabled = on
     if on then
-        startRewindRecording()
+        resetRewindRecording()
         rewindBtn.Visible = true
-        MTRN.Notify("Rewind", "Recording started — press ⏪ to rewind", "Info")
+        MTRN.Notify("Rewind", "Hold ⏪ to rewind · Release to stop", "Info")
     else
-        stopRewindFeature()
-        MTRN.Notify("Rewind", "Recording stopped", "Info")
+        rewindState.playing = false
+        rewindState.recording = false
+        rewindState.frames = {}
+        rewindBtn.Visible = false
+        rewindBtn.BackgroundColor3 = COLORS.Accent
+        MTRN.Notify("Rewind", "Stopped", "Info")
     end
 end
 
-MTRN.StopRewind = stopRewindFeature
+MTRN.StopRewind = function()
+    rewindState.playing = false
+    rewindState.recording = false
+    rewindState.enabled = false
+    rewindState.frames = {}
+    rewindBtn.Visible = false
+end
 
--- ═══════════════════════════════════════════════════════════
+UserInputService.InputBegan:Connect(function(input, gpe)
+    if gpe then return end
+    if not rewindState.enabled then return end
+    if input.KeyCode == Enum.KeyCode.Z then
+        startRewindPlayback()
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if not rewindState.enabled then return end
+    if input.KeyCode == Enum.KeyCode.Z then
+        stopRewindPlayback()
+    end
+end)-- ═══════════════════════════════════════════════════════════
 -- 🎯 PLAYER DETECTION
 -- ═══════════════════════════════════════════════════════════
 local detectConfig = {
@@ -3572,6 +3586,62 @@ do
         end
     end, 4)
 
+    -- Join by Job-ID
+    local jobIdRow = Instance.new("Frame")
+    jobIdRow.Size = UDim2.new(1, 0, 0, 30)
+    jobIdRow.BackgroundTransparency = 1
+    jobIdRow.LayoutOrder = 5
+    jobIdRow.Parent = sessionSec
+
+    local jobIdInput = Instance.new("TextBox")
+    jobIdInput.Size = UDim2.new(1, -80, 1, 0)
+    jobIdInput.BackgroundColor3 = COLORS.Background
+    jobIdInput.BorderSizePixel = 0
+    jobIdInput.PlaceholderText = "Paste Job-ID here..."
+    jobIdInput.Text = ""
+    jobIdInput.Font = Enum.Font.Gotham
+    jobIdInput.TextSize = 11
+    jobIdInput.TextColor3 = COLORS.Text
+    jobIdInput.PlaceholderColor3 = COLORS.SubText
+    jobIdInput.ClearTextOnFocus = false
+    jobIdInput.TextXAlignment = Enum.TextXAlignment.Left
+    jobIdInput.Parent = jobIdRow
+    Instance.new("UICorner", jobIdInput).CornerRadius = UDim.new(0, 6)
+    local jipad = Instance.new("UIPadding")
+    jipad.PaddingLeft = UDim.new(0, 8)
+    jipad.Parent = jobIdInput
+
+    local joinByIdBtn = Instance.new("TextButton")
+    joinByIdBtn.Size = UDim2.new(0, 72, 1, 0)
+    joinByIdBtn.Position = UDim2.new(1, -72, 0, 0)
+    joinByIdBtn.BackgroundColor3 = COLORS.Green
+    joinByIdBtn.BorderSizePixel = 0
+    joinByIdBtn.Text = "Join"
+    joinByIdBtn.Font = Enum.Font.GothamBold
+    joinByIdBtn.TextSize = 11
+    joinByIdBtn.TextColor3 = Color3.new(1, 1, 1)
+    joinByIdBtn.AutoButtonColor = false
+    joinByIdBtn.Parent = jobIdRow
+    Instance.new("UICorner", joinByIdBtn).CornerRadius = UDim.new(0, 6)
+
+    joinByIdBtn.MouseButton1Click:Connect(function()
+        local jid = jobIdInput.Text:gsub("%s", "")
+        if jid == "" or #jid < 10 then
+            MTRN.Notify("Join Server", "Please enter a valid Job-ID", "Warn")
+            return
+        end
+        MTRN.Notify("Join Server", "Joining " .. jid:sub(1, 8) .. "...", "Info")
+        task.spawn(function()
+            task.wait(0.8)
+            local ok, err = pcall(function()
+                game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, jid, LocalPlayer)
+            end)
+            if not ok then
+                MTRN.Notify("Join Server", "Failed: " .. tostring(err), "Warn")
+            end
+        end)
+    end)
+
     -- CHARACTER
     local charSec = createCollapsibleSection(utScroll, "Character", false)
     charSec.Parent.LayoutOrder = 2
@@ -3600,13 +3670,13 @@ do
 
     createFeature(charSec, {
         Label = "Rewind",
-        SubLabel = "Record & reverse-play your movement (Z)",
+        SubLabel = "Hold ⏪ / Z to reverse movement",
         Toggle = true,
         Keybind = { Default = Enum.KeyCode.Z },
         Slider = { 100, 300, 120 },
         OnToggle = function(on) MTRN.SetRewindEnabled(on) end,
         OnSlider = function(v) rewindState.playbackSpeed = v / 100 end,
-    }).Frame.LayoutOrder = 3
+    }).Frame.LayoutOrder = 2
 
     makeActionBtn(charSec, "Reset Character", COLORS.Red, function()
         local ch = LocalPlayer.Character
@@ -3614,7 +3684,7 @@ do
             local h = ch:FindFirstChildOfClass("Humanoid")
             if h then h.Health = 0 end
         end
-    end, 4)
+    end, 3)
 
     -- POSITION & PLATFORM
     local posSec = createCollapsibleSection(utScroll, "Position & Platform", false)
