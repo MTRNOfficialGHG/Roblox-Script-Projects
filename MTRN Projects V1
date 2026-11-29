@@ -2,7 +2,8 @@
     MTRN Projects V1
     Full Version: Info + Player + ESP + Combat + Fling + Visuals + Utility + More Scripts
     FIXED: Bugs 1,2,3,5 + c00lkidd Overhaul (Decals) + Resize + 4s Loading + Game Name API
-    NEW: Notifications, Player Detection, Coords Overlay, Floating Platform, Server Hop
+    NEW: Notifications, Player Detection, Coords Overlay, Floating Platform, Server Hop,
+         Rewind System, Join/Leave Toggle
 --]]
 
 local Players          = game:GetService("Players")
@@ -19,9 +20,6 @@ local LocalPlayer = Players.LocalPlayer
 if game.CoreGui:FindFirstChild("MTRN_UI") then game.CoreGui.MTRN_UI:Destroy() end
 if game.CoreGui:FindFirstChild("MTRN_Loading") then game.CoreGui.MTRN_Loading:Destroy() end
 
--- ═══════════════════════════════════════════════════════════
--- 🎬 ANIMATION CONFIG (Future-proof)
--- ═══════════════════════════════════════════════════════════
 local ANIM_LEVELS = { Disabled = 0, Minimal = 0.5, Normal = 1.0, Enhanced = 1.4 }
 local ANIM_CURRENT = "Normal"
 local function animTime(base) return base * (ANIM_LEVELS[ANIM_CURRENT] or 1.0) end
@@ -951,15 +949,211 @@ function MTRN.Notify(title, message, notifyType)
     end)
 end
 
+-- Join/Leave Notification Gate (toggleable)
+MTRN.JoinLeaveNotifyEnabled = true
+
 Players.PlayerAdded:Connect(function(plr)
     if plr == LocalPlayer then return end
+    if not MTRN.JoinLeaveNotifyEnabled then return end
     MTRN.Notify("Player Joined", "@" .. plr.Name .. " joined the game", "Join")
 end)
 
 Players.PlayerRemoving:Connect(function(plr)
     if plr == LocalPlayer then return end
+    if not MTRN.JoinLeaveNotifyEnabled then return end
     MTRN.Notify("Player Left", "@" .. plr.Name .. " left the game", "Leave")
 end)
+
+-- ═══════════════════════════════════════════════════════════
+-- ⏪ REWIND SYSTEM
+-- ═══════════════════════════════════════════════════════════
+local rewindState = {
+    enabled = false,
+    recording = false,
+    playing = false,
+    frames = {},
+    maxDuration = 60,
+    playbackSpeed = 1.2,
+    playConn = nil,
+}
+
+local rewindBtn = Instance.new("TextButton")
+rewindBtn.Size = UDim2.new(0, 60, 0, 60)
+rewindBtn.Position = UDim2.new(0.5, 200, 0.85, 0)
+rewindBtn.BackgroundColor3 = COLORS.Accent
+rewindBtn.BackgroundTransparency = 0.1
+rewindBtn.BorderSizePixel = 0
+rewindBtn.Text = "⏪"
+rewindBtn.Font = Enum.Font.GothamBold
+rewindBtn.TextSize = 26
+rewindBtn.TextColor3 = Color3.new(1, 1, 1)
+rewindBtn.AutoButtonColor = false
+rewindBtn.Visible = false
+rewindBtn.Draggable = true
+rewindBtn.ZIndex = 60
+rewindBtn.Parent = ScreenGui
+Instance.new("UICorner", rewindBtn).CornerRadius = UDim.new(1, 0)
+
+local rewindStroke = Instance.new("UIStroke")
+rewindStroke.Color = COLORS.Green
+rewindStroke.Thickness = 2
+rewindStroke.Transparency = 0.3
+rewindStroke.Parent = rewindBtn
+
+local function stopRewindPlayback()
+    if rewindState.playConn then
+        rewindState.playConn:Disconnect()
+        rewindState.playConn = nil
+    end
+    rewindState.playing = false
+    rewindBtn.BackgroundColor3 = COLORS.Accent
+    if rewindState.enabled then rewindBtn.Visible = true end
+end
+
+local function startRewindPlayback()
+    if rewindState.playing then return end
+    if #rewindState.frames < 5 then
+        MTRN.Notify("Rewind", "Not enough recorded movement", "Warn")
+        return
+    end
+
+    local hrp = getHRP()
+    local hum = getHumanoid()
+    local myChar = LocalPlayer.Character
+    if not hrp or not hum or not myChar then return end
+
+    rewindState.playing = true
+    rewindState.recording = false
+    rewindBtn.BackgroundColor3 = COLORS.Green
+
+    local origPlatformStand = hum.PlatformStand
+    local origCanCollide = {}
+
+    hum.PlatformStand = true
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+
+    for _, part in ipairs(myChar:GetDescendants()) do
+        if part:IsA("BasePart") then
+            origCanCollide[part] = part.CanCollide
+            part.CanCollide = false
+        end
+    end
+
+    for _, track in ipairs(hum:GetPlayingAnimationTracks()) do
+        track:Stop(0)
+    end
+
+    local frames = rewindState.frames
+    local endT = frames[#frames].t
+    local startT = frames[1].t
+    local totalDuration = endT - startT
+
+    MTRN.Notify("Rewind", string.format("Rewinding %.1fs at %.2fx", totalDuration, rewindState.playbackSpeed), "Info")
+
+    local playbackStart = tick()
+    local pointer = #frames
+
+    rewindState.playConn = RunService.Heartbeat:Connect(function()
+        if not rewindState.playing then
+            if rewindState.playConn then rewindState.playConn:Disconnect(); rewindState.playConn = nil end
+            return
+        end
+
+        local curHrp = getHRP()
+        local curHum = getHumanoid()
+        if not curHrp or not curHum then
+            stopRewindPlayback()
+            return
+        end
+
+        local elapsed = (tick() - playbackStart) * rewindState.playbackSpeed
+        local targetT = endT - elapsed
+
+        if targetT <= startT then
+            curHrp.CFrame = frames[1].cf
+            curHum.PlatformStand = origPlatformStand
+            for part, cc in pairs(origCanCollide) do
+                if part and part.Parent then part.CanCollide = cc end
+            end
+            stopRewindPlayback()
+
+            if rewindState.enabled then
+                rewindState.frames = {}
+                rewindState.recording = true
+                rewindBtn.Visible = true
+            end
+            MTRN.Notify("Rewind", "Playback complete", "Info")
+            return
+        end
+
+        while pointer > 1 and frames[pointer].t > targetT do
+            pointer -= 1
+        end
+
+        local frame = frames[pointer]
+        if frame then
+            curHrp.CFrame = frame.cf
+            curHrp.AssemblyLinearVelocity = Vector3.zero
+            curHrp.AssemblyAngularVelocity = Vector3.zero
+        end
+    end)
+end
+
+local function startRewindRecording()
+    if rewindState.recording then return end
+    rewindState.frames = {}
+    rewindState.recording = true
+end
+
+local function stopRewindFeature()
+    stopRewindPlayback()
+    rewindState.recording = false
+    rewindState.enabled = false
+    rewindState.frames = {}
+    rewindBtn.Visible = false
+end
+
+rewindBtn.Activated:Connect(function()
+    startRewindPlayback()
+end)
+
+RunService.Heartbeat:Connect(function()
+    if not rewindState.recording then return end
+    local hrp = getHRP()
+    if not hrp then return end
+
+    local now = tick()
+    table.insert(rewindState.frames, { cf = hrp.CFrame, t = now })
+
+    while #rewindState.frames > 2 and (now - rewindState.frames[1].t) > rewindState.maxDuration do
+        table.remove(rewindState.frames, 1)
+    end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function()
+    task.wait(1)
+    stopRewindPlayback()
+    if rewindState.enabled then
+        rewindState.frames = {}
+        rewindState.recording = true
+        rewindBtn.Visible = true
+    end
+end)
+
+MTRN.SetRewindEnabled = function(on)
+    rewindState.enabled = on
+    if on then
+        startRewindRecording()
+        rewindBtn.Visible = true
+        MTRN.Notify("Rewind", "Recording started — press ⏪ to rewind", "Info")
+    else
+        stopRewindFeature()
+        MTRN.Notify("Rewind", "Recording stopped", "Info")
+    end
+end
+
+MTRN.StopRewind = stopRewindFeature
 
 -- ═══════════════════════════════════════════════════════════
 -- 🎯 PLAYER DETECTION
@@ -3234,7 +3428,7 @@ end
 setProgress(90, "Utility + scripts...")
 
 -- ═══════════════════════════════════════════════════════════
--- 🧰 UTILITY TAB (mit Collapsibles)
+-- 🧰 UTILITY TAB
 -- ═══════════════════════════════════════════════════════════
 do
     local uc = MTRN.pages["Utility"].container
@@ -3293,7 +3487,7 @@ do
         return btn
     end
 
-    -- ═══════════════════════ SESSION ═══════════════════════
+    -- SESSION
     local sessionSec = createCollapsibleSection(utScroll, "Session", true)
     sessionSec.Parent.LayoutOrder = 1
 
@@ -3378,18 +3572,17 @@ do
         end
     end, 4)
 
-    -- ═══════════════════════ CHARACTER ═══════════════════════
+    -- CHARACTER
     local charSec = createCollapsibleSection(utScroll, "Character", false)
     charSec.Parent.LayoutOrder = 2
 
     local antiAfkEnabled = false
-    local antiAfkFeature = createFeature(charSec, {
+    createFeature(charSec, {
         Label = "Anti-AFK",
         SubLabel = "Prevents idle kick",
         Toggle = true,
         OnToggle = function(on) antiAfkEnabled = on end,
-    })
-    antiAfkFeature.Frame.LayoutOrder = 1
+    }).Frame.LayoutOrder = 1
 
     task.spawn(function()
         while ScreenGui.Parent do
@@ -3405,37 +3598,41 @@ do
         end
     end)
 
+    createFeature(charSec, {
+        Label = "Rewind",
+        SubLabel = "Record & reverse-play your movement (Z)",
+        Toggle = true,
+        Keybind = { Default = Enum.KeyCode.Z },
+        Slider = { 100, 300, 120 },
+        OnToggle = function(on) MTRN.SetRewindEnabled(on) end,
+        OnSlider = function(v) rewindState.playbackSpeed = v / 100 end,
+    }).Frame.LayoutOrder = 3
+
     makeActionBtn(charSec, "Reset Character", COLORS.Red, function()
         local ch = LocalPlayer.Character
         if ch then
             local h = ch:FindFirstChildOfClass("Humanoid")
             if h then h.Health = 0 end
         end
-    end, 2)
+    end, 4)
 
-    -- ═══════════════════ POSITION & PLATFORM ═══════════════════
+    -- POSITION & PLATFORM
     local posSec = createCollapsibleSection(utScroll, "Position & Platform", false)
     posSec.Parent.LayoutOrder = 3
 
-    local coordsFeature = createFeature(posSec, {
+    createFeature(posSec, {
         Label = "Coords Overlay",
         SubLabel = "Draggable X, Y, Z display",
         Toggle = true,
-        OnToggle = function(on)
-            if MTRN.SetCoordsOverlay then MTRN.SetCoordsOverlay(on) end
-        end,
-    })
-    coordsFeature.Frame.LayoutOrder = 1
+        OnToggle = function(on) MTRN.SetCoordsOverlay(on) end,
+    }).Frame.LayoutOrder = 1
 
-    local floatFeature = createFeature(posSec, {
+    createFeature(posSec, {
         Label = "Floating Platform",
         SubLabel = "Spawn a solid platform under you",
         Toggle = true,
-        OnToggle = function(on)
-            if MTRN.SetFloatPlatform then MTRN.SetFloatPlatform(on) end
-        end,
-    })
-    floatFeature.Frame.LayoutOrder = 2
+        OnToggle = function(on) MTRN.SetFloatPlatform(on) end,
+    }).Frame.LayoutOrder = 2
 
     local floatShowBtn = Instance.new("TextButton")
     floatShowBtn.Size = UDim2.new(1, 0, 0, 24)
@@ -3453,40 +3650,48 @@ do
         if floatMiniUI then floatMiniUI.Visible = true end
     end)
 
-    -- ═══════════════════ PLAYER DETECTION ═══════════════════
+    -- PLAYER DETECTION
     local detectSec = createCollapsibleSection(utScroll, "Player Detection", false)
     detectSec.Parent.LayoutOrder = 4
+
+    createFeature(detectSec, {
+        Label = "Join/Leave Notifications",
+        SubLabel = "Show player join/leave toasts",
+        Toggle = true,
+        ToggleDefault = true,
+        OnToggle = function(on) MTRN.JoinLeaveNotifyEnabled = on end,
+    }).Frame.LayoutOrder = 1
 
     createFeature(detectSec, {
         Label = "Enable Detection",
         SubLabel = "Monitor other players for cheats",
         Toggle = true,
         OnToggle = function(on) detectConfig.enabled = on end,
-    }).Frame.LayoutOrder = 1
+    }).Frame.LayoutOrder = 2
 
     createFeature(detectSec, {
         Label = "Fling Detection",
         Toggle = true, ToggleDefault = true,
         OnToggle = function(on) detectConfig.checkFling = on end,
-    }).Frame.LayoutOrder = 2
+    }).Frame.LayoutOrder = 3
 
     createFeature(detectSec, {
         Label = "Speed Detection",
         Toggle = true, ToggleDefault = true,
         OnToggle = function(on) detectConfig.checkSpeed = on end,
-    }).Frame.LayoutOrder = 3
+    }).Frame.LayoutOrder = 4
 
     createFeature(detectSec, {
         Label = "RotVelocity Detection",
         Toggle = true, ToggleDefault = true,
         OnToggle = function(on) detectConfig.checkRotVel = on end,
-    }).Frame.LayoutOrder = 4
+    }).Frame.LayoutOrder = 5
 
-    -- ═══════════════════ UI SETTINGS ═══════════════════
+    -- UI SETTINGS
     local uiSec = createCollapsibleSection(utScroll, "UI Settings", false)
     uiSec.Parent.LayoutOrder = 5
 
-    local transparencyFeature = createFeature(uiSec, {
+    createFeature(uiSec, {
         Label = "Background Transparency",
         SubLabel = "0 = solid, 90 = ghost mode",
         Toggle = false,
@@ -3497,8 +3702,7 @@ do
             TopBar.BackgroundTransparency = alpha
             Sidebar.BackgroundTransparency = alpha
         end,
-    })
-    transparencyFeature.Frame.LayoutOrder = 1
+    }).Frame.LayoutOrder = 1
 
     makeActionBtn(uiSec, "Reset UI Position", COLORS.Row, function()
         Main.Position = UDim2.new(0, 20, 0, 20)
@@ -3741,6 +3945,7 @@ do
         if MTRN.stopView then MTRN.stopView() end
         if MTRN.stopFreecam then MTRN.stopFreecam() end
         if MTRN.clearAllMovingHighlights then MTRN.clearAllMovingHighlights() end
+        if MTRN.StopRewind then MTRN.StopRewind() end
         if MTRN.LoadingGui and MTRN.LoadingGui.Parent then MTRN.LoadingGui:Destroy() end
         ScreenGui:Destroy()
     end)
@@ -3748,9 +3953,7 @@ do
     CloseBtn.MouseButton1Click:Connect(function() CF.Visible = true end)
 end
 
--- ═══════════════════════════════════════════════════════════
 -- TITLE HUE ANIMATION
--- ═══════════════════════════════════════════════════════════
 do
     local currentHue = 0
     local frameCount = 0
@@ -3771,9 +3974,7 @@ do
     end)
 end
 
--- ═══════════════════════════════════════════════════════════
 -- FPS / PING / PLAYERS
--- ═══════════════════════════════════════════════════════════
 do
     task.spawn(function()
         local frames, lastTick = 0, tick()
@@ -3794,9 +3995,7 @@ do
     end)
 end
 
--- ═══════════════════════════════════════════════════════════
 -- DRAG SYSTEM
--- ═══════════════════════════════════════════════════════════
 do
     local dragging, dragInput, dragStart, startPos
     local function updateDrag(input)
@@ -3826,9 +4025,7 @@ do
     end)
 end
 
--- ═══════════════════════════════════════════════════════════
 -- ⏱️ MINIMUM 4 SECOND LOADING
--- ═══════════════════════════════════════════════════════════
 local elapsed = tick() - LOADING_START
 local remaining = MIN_LOADING_TIME - elapsed
 
