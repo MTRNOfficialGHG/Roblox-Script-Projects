@@ -3,7 +3,7 @@
     Full Version: Info + Player + ESP + Combat + Fling + Visuals + Utility + More Scripts
     FIXED: Bugs 1,2,3,5 + c00lkidd Overhaul (Decals) + Resize + 4s Loading + Game Name API
     NEW: Notifications, Player Detection, Coords Overlay, Floating Platform, Server Hop,
-         Rewind System (hold-to-rewind), Join/Leave Toggle, Join by Job-ID
+         Rewind System (hold-to-rewind, RMB drag), Join/Leave Toggle, Join by Job-ID
 --]]
 
 local Players          = game:GetService("Players")
@@ -964,7 +964,7 @@ Players.PlayerRemoving:Connect(function(plr)
 end)
 
 -- ═══════════════════════════════════════════════════════════
--- ⏪ REWIND SYSTEM (Hold-to-Rewind)
+-- ⏪ REWIND SYSTEM (Hold-to-Rewind · RMB to drag)
 -- ═══════════════════════════════════════════════════════════
 local rewindState = {
     enabled = false,
@@ -974,18 +974,18 @@ local rewindState = {
     pointer = 0,
     maxDuration = 60,
     playbackSpeed = 1.2,
-    playConn = nil,
+    savedWalkSpeed = nil,
 }
 
 local rewindBtn = Instance.new("TextButton")
-rewindBtn.Size = UDim2.new(0, 60, 0, 60)
+rewindBtn.Size = UDim2.new(0, 64, 0, 64)
 rewindBtn.Position = UDim2.new(0.5, 200, 0.85, 0)
 rewindBtn.BackgroundColor3 = COLORS.Accent
 rewindBtn.BackgroundTransparency = 0.1
 rewindBtn.BorderSizePixel = 0
 rewindBtn.Text = "⏪"
 rewindBtn.Font = Enum.Font.GothamBold
-rewindBtn.TextSize = 26
+rewindBtn.TextSize = 28
 rewindBtn.TextColor3 = Color3.new(1, 1, 1)
 rewindBtn.AutoButtonColor = false
 rewindBtn.Visible = false
@@ -1006,6 +1006,19 @@ local function resetRewindRecording()
     rewindState.recording = true
 end
 
+local function finalizeRewindPlayback()
+    rewindState.playing = false
+    rewindBtn.BackgroundColor3 = COLORS.Accent
+    local hum = getHumanoid()
+    if hum and rewindState.savedWalkSpeed then
+        hum.WalkSpeed = rewindState.savedWalkSpeed
+        rewindState.savedWalkSpeed = nil
+    end
+    if rewindState.enabled then
+        rewindState.recording = true
+    end
+end
+
 local function startRewindPlayback()
     if not rewindState.enabled then return end
     if #rewindState.frames < 2 then return end
@@ -1014,30 +1027,30 @@ local function startRewindPlayback()
     rewindState.playing = true
     rewindState.recording = false
     rewindState.pointer = #rewindState.frames
-
     rewindBtn.BackgroundColor3 = COLORS.Green
+
+    local hum = getHumanoid()
+    if hum then
+        rewindState.savedWalkSpeed = hum.WalkSpeed
+        hum.WalkSpeed = 0
+    end
 end
 
 local function stopRewindPlayback()
     if not rewindState.playing then return end
-    rewindState.playing = false
-    rewindBtn.BackgroundColor3 = COLORS.Accent
-
-    if rewindState.enabled then
-        resetRewindRecording()
-    end
+    finalizeRewindPlayback()
 end
 
 RunService.Heartbeat:Connect(function(dt)
     if not rewindState.playing then return end
     if not rewindState.enabled then
-        stopRewindPlayback()
+        finalizeRewindPlayback()
         return
     end
 
     local hrp = getHRP()
     if not hrp then
-        stopRewindPlayback()
+        finalizeRewindPlayback()
         return
     end
 
@@ -1048,9 +1061,7 @@ RunService.Heartbeat:Connect(function(dt)
         rewindState.pointer = 1
         local firstFrame = rewindState.frames[1]
         if firstFrame then hrp.CFrame = firstFrame.cf end
-        rewindBtn.BackgroundColor3 = COLORS.Accent
-        rewindState.playing = false
-        if rewindState.enabled then resetRewindRecording() end
+        finalizeRewindPlayback()
         MTRN.Notify("Rewind", "Reached beginning", "Info")
         return
     end
@@ -1063,6 +1074,9 @@ RunService.Heartbeat:Connect(function(dt)
         local prevFrame = rewindState.frames[prevIdx]
         if prevFrame and prevFrame ~= frame then
             local vel = (frame.cf.Position - prevFrame.cf.Position) * 60
+            if vel.Magnitude > 200 then
+                vel = vel.Unit * 200
+            end
             hrp.AssemblyLinearVelocity = vel
         end
         hrp.AssemblyAngularVelocity = Vector3.zero
@@ -1082,51 +1096,42 @@ RunService.Heartbeat:Connect(function()
     end
 end)
 
-local rewindDragStart = nil
-local rewindDragStartPos = nil
-local rewindIsDragging = false
+local rewindDragging = false
+local rewindDragOffset = Vector2.zero
 
 rewindBtn.InputBegan:Connect(function(input)
-    if input.UserInputType ~= Enum.UserInputType.MouseButton1
-       and input.UserInputType ~= Enum.UserInputType.Touch then return end
-    rewindDragStart = input.Position
-    rewindDragStartPos = rewindBtn.Position
-    rewindIsDragging = false
-    startRewindPlayback()
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+       or input.UserInputType == Enum.UserInputType.Touch then
+        startRewindPlayback()
+    elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+        rewindDragging = true
+        local mousePos = UserInputService:GetMouseLocation()
+        rewindDragOffset = mousePos - rewindBtn.AbsolutePosition
+    end
+end)
+
+rewindBtn.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+       or input.UserInputType == Enum.UserInputType.Touch then
+        stopRewindPlayback()
+    elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+        rewindDragging = false
+    end
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-    if not rewindDragStart then return end
-    if input.UserInputType ~= Enum.UserInputType.MouseMovement
-       and input.UserInputType ~= Enum.UserInputType.Touch then return end
-    local delta = input.Position - rewindDragStart
-    if math.abs(delta.X) > 8 or math.abs(delta.Y) > 8 then
-        rewindIsDragging = true
-    end
-    if rewindIsDragging then
-        rewindBtn.Position = UDim2.new(
-            0, rewindDragStartPos.X.Offset + delta.X,
-            0, rewindDragStartPos.Y.Offset + delta.Y
-        )
-    end
-end)
-
-UserInputService.InputEnded:Connect(function(input)
-    if not rewindDragStart then return end
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-       or input.UserInputType == Enum.UserInputType.Touch then
-        rewindDragStart = nil
-        rewindIsDragging = false
-        stopRewindPlayback()
+    if not rewindDragging then return end
+    if input.UserInputType == Enum.UserInputType.MouseMovement then
+        local mousePos = UserInputService:GetMouseLocation()
+        local newX = mousePos.X - rewindDragOffset.X
+        local newY = mousePos.Y - rewindDragOffset.Y
+        rewindBtn.Position = UDim2.new(0, newX, 0, newY)
     end
 end)
 
 LocalPlayer.CharacterAdded:Connect(function()
     task.wait(1)
-    if rewindState.playing then
-        rewindState.playing = false
-        rewindBtn.BackgroundColor3 = COLORS.Accent
-    end
+    if rewindState.playing then finalizeRewindPlayback() end
     if rewindState.enabled then
         resetRewindRecording()
         rewindBtn.Visible = true
@@ -1138,13 +1143,18 @@ MTRN.SetRewindEnabled = function(on)
     if on then
         resetRewindRecording()
         rewindBtn.Visible = true
-        MTRN.Notify("Rewind", "Hold ⏪ to rewind · Release to stop", "Info")
+        MTRN.Notify("Rewind", "Hold ⏪ or Z · RMB on button to move", "Info")
     else
         rewindState.playing = false
         rewindState.recording = false
         rewindState.frames = {}
         rewindBtn.Visible = false
         rewindBtn.BackgroundColor3 = COLORS.Accent
+        local hum = getHumanoid()
+        if hum and rewindState.savedWalkSpeed then
+            hum.WalkSpeed = rewindState.savedWalkSpeed
+            rewindState.savedWalkSpeed = nil
+        end
         MTRN.Notify("Rewind", "Stopped", "Info")
     end
 end
@@ -1155,6 +1165,11 @@ MTRN.StopRewind = function()
     rewindState.enabled = false
     rewindState.frames = {}
     rewindBtn.Visible = false
+    local hum = getHumanoid()
+    if hum and rewindState.savedWalkSpeed then
+        hum.WalkSpeed = rewindState.savedWalkSpeed
+        rewindState.savedWalkSpeed = nil
+    end
 end
 
 UserInputService.InputBegan:Connect(function(input, gpe)
@@ -3586,7 +3601,6 @@ do
         end
     end, 4)
 
-    -- Join by Job-ID
     local jobIdRow = Instance.new("Frame")
     jobIdRow.Size = UDim2.new(1, 0, 0, 30)
     jobIdRow.BackgroundTransparency = 1
@@ -3670,9 +3684,8 @@ do
 
     createFeature(charSec, {
         Label = "Rewind",
-        SubLabel = "Hold ⏪ / Z to reverse movement",
+        SubLabel = "Hold ⏪ or Z · RMB on button to move",
         Toggle = true,
-        Keybind = { Default = Enum.KeyCode.Z },
         Slider = { 100, 300, 120 },
         OnToggle = function(on) MTRN.SetRewindEnabled(on) end,
         OnSlider = function(v) rewindState.playbackSpeed = v / 100 end,
