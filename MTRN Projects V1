@@ -1,9 +1,10 @@
 --[[
     MTRN Projects V1
     Full Version: Info + Player + ESP + Combat + Fling + Visuals + Utility + More Scripts
-    FIXED: Bugs 1,2,3,5 + c00lkidd Overhaul (Decals) + Resize + 4s Loading + Game Name API
+    FIXED: Bugs 1,2,3,5 + c00lkidd Overhaul + Resize + 4s Loading + Game Name API
     NEW: Notifications, Player Detection, Coords Overlay, Floating Platform, Server Hop,
-         Rewind System (hold-to-rewind, RMB drag), Join/Leave Toggle, Join by Job-ID
+         Rewind (hold-to-rewind, path-reset, drag-lock), Join/Leave Toggle, Join by Job-ID,
+         SitTool + ArmUpTool
 --]]
 
 local Players          = game:GetService("Players")
@@ -964,12 +965,13 @@ Players.PlayerRemoving:Connect(function(plr)
 end)
 
 -- ═══════════════════════════════════════════════════════════
--- ⏪ REWIND SYSTEM (Hold-to-Rewind · RMB to drag)
+-- ⏪ REWIND SYSTEM
 -- ═══════════════════════════════════════════════════════════
 local rewindState = {
     enabled = false,
     recording = false,
     playing = false,
+    dragLock = false,
     frames = {},
     pointer = 0,
     maxDuration = 60,
@@ -1006,6 +1008,14 @@ local function resetRewindRecording()
     rewindState.recording = true
 end
 
+local function resetRewindToCurrent()
+    local hrp = getHRP()
+    if hrp then
+        rewindState.frames = {{ cf = hrp.CFrame, t = tick() }}
+        rewindState.pointer = 1
+    end
+end
+
 local function finalizeRewindPlayback()
     rewindState.playing = false
     rewindBtn.BackgroundColor3 = COLORS.Accent
@@ -1039,18 +1049,21 @@ end
 local function stopRewindPlayback()
     if not rewindState.playing then return end
     finalizeRewindPlayback()
+    resetRewindToCurrent()
 end
 
 RunService.Heartbeat:Connect(function(dt)
     if not rewindState.playing then return end
     if not rewindState.enabled then
         finalizeRewindPlayback()
+        resetRewindToCurrent()
         return
     end
 
     local hrp = getHRP()
     if not hrp then
         finalizeRewindPlayback()
+        resetRewindToCurrent()
         return
     end
 
@@ -1062,6 +1075,7 @@ RunService.Heartbeat:Connect(function(dt)
         local firstFrame = rewindState.frames[1]
         if firstFrame then hrp.CFrame = firstFrame.cf end
         finalizeRewindPlayback()
+        resetRewindToCurrent()
         MTRN.Notify("Rewind", "Reached beginning", "Info")
         return
     end
@@ -1102,7 +1116,13 @@ local rewindDragOffset = Vector2.zero
 rewindBtn.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
        or input.UserInputType == Enum.UserInputType.Touch then
-        startRewindPlayback()
+        if rewindState.dragLock then
+            rewindDragging = true
+            local mousePos = UserInputService:GetMouseLocation()
+            rewindDragOffset = mousePos - rewindBtn.AbsolutePosition
+        else
+            startRewindPlayback()
+        end
     elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
         rewindDragging = true
         local mousePos = UserInputService:GetMouseLocation()
@@ -1113,7 +1133,10 @@ end)
 rewindBtn.InputEnded:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
        or input.UserInputType == Enum.UserInputType.Touch then
-        stopRewindPlayback()
+        if not rewindState.dragLock then
+            stopRewindPlayback()
+        end
+        rewindDragging = false
     elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
         rewindDragging = false
     end
@@ -3691,13 +3714,104 @@ do
         OnSlider = function(v) rewindState.playbackSpeed = v / 100 end,
     }).Frame.LayoutOrder = 2
 
+    createFeature(charSec, {
+        Label = "Rewind Drag Lock",
+        SubLabel = "Button becomes pure drag (no rewind)",
+        Toggle = true,
+        ToggleDefault = false,
+        OnToggle = function(on) rewindState.dragLock = on end,
+    }).Frame.LayoutOrder = 3
+
     makeActionBtn(charSec, "Reset Character", COLORS.Red, function()
         local ch = LocalPlayer.Character
         if ch then
             local h = ch:FindFirstChildOfClass("Humanoid")
             if h then h.Health = 0 end
         end
-    end, 3)
+    end, 4)
+
+    local function spawnSitTool()
+        local char = LocalPlayer.Character
+        if not char then MTRN.Notify("SitTool", "No character", "Warn"); return end
+        for _, item in ipairs(LocalPlayer.Backpack:GetChildren()) do
+            if item.Name == "SitTool" then item:Destroy() end
+        end
+        if char:FindFirstChild("SitTool") then char.SitTool:Destroy() end
+        local tool = Instance.new("Tool")
+        tool.Name = "SitTool"
+        tool.RequiresHandle = false
+        tool.CanBeDropped = false
+        tool.Equipped:Connect(function()
+            local h = getHumanoid()
+            if h then h.Sit = true end
+        end)
+        tool.Parent = LocalPlayer.Backpack
+        MTRN.Notify("SitTool", "Added to inventory", "Info")
+    end
+
+    local function spawnArmUpTool()
+        local char = LocalPlayer.Character
+        if not char then MTRN.Notify("ArmUpTool", "No character", "Warn"); return end
+        for _, item in ipairs(LocalPlayer.Backpack:GetChildren()) do
+            if item.Name == "ArmUpTool" then item:Destroy() end
+        end
+        if char:FindFirstChild("ArmUpTool") then char.ArmUpTool:Destroy() end
+
+        local tool = Instance.new("Tool")
+        tool.Name = "ArmUpTool"
+        tool.RequiresHandle = false
+        tool.CanBeDropped = false
+
+        local shoulderConn = nil
+
+        tool.Equipped:Connect(function()
+            local c = LocalPlayer.Character
+            if not c then return end
+            local animateScript = c:FindFirstChild("Animate")
+            local wasDisabled = animateScript and animateScript.Disabled
+            tool:SetAttribute("AnimateWasDisabled", wasDisabled)
+            if animateScript then animateScript.Disabled = true end
+
+            local torso = c:FindFirstChild("UpperTorso") or c:FindFirstChild("Torso")
+            if not torso then return end
+            local shoulder = torso:FindFirstChild("RightShoulder")
+            if not shoulder then return end
+
+            if not tool:GetAttribute("BaseC0") then
+                tool:SetAttribute("BaseC0", shoulder.C0)
+            end
+            local baseC0 = tool:GetAttribute("BaseC0")
+
+            if shoulderConn then shoulderConn:Disconnect() end
+            shoulderConn = RunService.Stepped:Connect(function()
+                if shoulder and shoulder.Parent then
+                    shoulder.C0 = baseC0 * CFrame.Angles(0, 0, math.rad(-135))
+                end
+            end)
+        end)
+
+        tool.Unequipped:Connect(function()
+            if shoulderConn then shoulderConn:Disconnect(); shoulderConn = nil end
+            local c = LocalPlayer.Character
+            if not c then return end
+            local animateScript = c:FindFirstChild("Animate")
+            if animateScript and not tool:GetAttribute("AnimateWasDisabled") then
+                animateScript.Disabled = false
+            end
+            local torso = c:FindFirstChild("UpperTorso") or c:FindFirstChild("Torso")
+            if torso then
+                local shoulder = torso:FindFirstChild("RightShoulder")
+                local baseC0 = tool:GetAttribute("BaseC0")
+                if shoulder and baseC0 then shoulder.C0 = baseC0 end
+            end
+        end)
+
+        tool.Parent = LocalPlayer.Backpack
+        MTRN.Notify("ArmUpTool", "Added to inventory · equip to pose", "Info")
+    end
+
+    makeActionBtn(charSec, "Spawn SitTool", COLORS.Accent, spawnSitTool, 5)
+    makeActionBtn(charSec, "Spawn ArmUpTool", COLORS.Accent, spawnArmUpTool, 6)
 
     -- POSITION & PLATFORM
     local posSec = createCollapsibleSection(utScroll, "Position & Platform", false)
