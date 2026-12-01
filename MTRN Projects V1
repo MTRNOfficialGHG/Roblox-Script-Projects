@@ -1,6 +1,8 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
+-- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
+--            ArmUpTool: rechter Arm zeigt 45° nach oben (R15 + R6).
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
---         Coords + Floating Platform draggable (Maus+Touch), Fly ohne BodyVelocity/BodyGyro.
+--         Coords + Floating Platform draggable (Maus+Touch).
 -- Fling: unverändert, gleiche Technik.
 --[[
     MTRN Projects V1
@@ -1926,12 +1928,26 @@ do
     local flyUpBtn = makeFlyBtn("^", 1)
     local flyDownBtn = makeFlyBtn("v", 2)
 
-    local flyConnection
+    local flyConn, flyAtt, flyLV, flyAlign
+    local savedAutoRotate = nil
+
+    local function destroyFlyMovers()
+        if flyConn then flyConn:Disconnect(); flyConn = nil end
+        if flyLV then flyLV:Destroy(); flyLV = nil end
+        if flyAlign then flyAlign:Destroy(); flyAlign = nil end
+        if flyAtt then flyAtt:Destroy(); flyAtt = nil end
+    end
 
     local function stopFly()
-        if flyConnection then flyConnection:Disconnect(); flyConnection = nil end
+        destroyFlyMovers()
         local h = getHumanoid()
-        if h then h.PlatformStand = false end
+        if h then
+            h.PlatformStand = false
+            if savedAutoRotate ~= nil then
+                h.AutoRotate = savedAutoRotate
+                savedAutoRotate = nil
+            end
+        end
         local hrp = getHRP()
         if hrp then
             hrp.AssemblyLinearVelocity = Vector3.zero
@@ -1946,16 +1962,40 @@ do
         local h = getHumanoid()
         if not hrp or not h then return end
         h.PlatformStand = true
+        savedAutoRotate = h.AutoRotate
+        h.AutoRotate = false
+
+        flyAtt = Instance.new("Attachment")
+        flyAtt.Name = "RootAttachment"
+        flyAtt.Parent = hrp
+
+        flyLV = Instance.new("LinearVelocity")
+        flyLV.Name = "Hover"
+        flyLV.Attachment0 = flyAtt
+        flyLV.MaxForce = math.huge
+        flyLV.VectorVelocity = Vector3.zero
+        flyLV.RelativeTo = Enum.ActuatorRelativeTo.World
+        flyLV.Parent = hrp
+
+        flyAlign = Instance.new("AlignOrientation")
+        flyAlign.Name = "HoverTurn"
+        flyAlign.Mode = Enum.OrientationAlignmentMode.OneAttachment
+        flyAlign.Attachment0 = flyAtt
+        flyAlign.RigidityEnabled = false
+        flyAlign.Responsiveness = 40
+        flyAlign.MaxTorque = math.huge
+        flyAlign.Parent = hrp
 
         if UserInputService.TouchEnabled and flyControls then flyControls.Visible = true end
 
-        flyConnection = RunService.RenderStepped:Connect(function(dt)
+        flyConn = RunService.RenderStepped:Connect(function()
             if not state.flyEnabled then return end
             hrp = getHRP()
             h = getHumanoid()
             local cam = workspace.CurrentCamera
-            if not hrp or not hrp.Parent or not h or not cam then return end
+            if not hrp or not h or not cam or not flyLV or not flyLV.Parent then return end
             if not h.PlatformStand then h.PlatformStand = true end
+            if h.AutoRotate then h.AutoRotate = false end
 
             local look = cam.CFrame.LookVector
             local right = cam.CFrame.RightVector
@@ -1983,16 +2023,15 @@ do
             if flyUpBtn and flyUpBtn:GetAttribute("Held") then move = move + Vector3.yAxis end
             if flyDownBtn and flyDownBtn:GetAttribute("Held") then move = move - Vector3.yAxis end
 
-            local pos = hrp.Position
-            if move.Magnitude > 0.01 then
-                pos = pos + move.Unit * state.flySpeed * dt
+            flyLV.VectorVelocity = move.Magnitude > 0.01 and (move.Unit * state.flySpeed) or Vector3.zero
+
+            if state.spinbotEnabled then
+                if flyAlign then flyAlign.Enabled = false end
+            elseif flyAlign and flyAlign.Parent then
+                flyAlign.Enabled = true
+                local up = math.abs(look.Y) > 0.97 and Vector3.xAxis or Vector3.yAxis
+                flyAlign.CFrame = CFrame.lookAt(Vector3.zero, look, up)
             end
-            local up = math.abs(look.Y) > 0.97 and Vector3.xAxis or Vector3.yAxis
-            local goalRot = CFrame.lookAt(Vector3.zero, look, up).Rotation
-            local blended = hrp.CFrame.Rotation:Lerp(goalRot, math.clamp(dt * 12, 0, 1))
-            hrp.CFrame = CFrame.new(pos) * blended
-            hrp.AssemblyLinearVelocity = Vector3.zero
-            hrp.AssemblyAngularVelocity = Vector3.zero
         end)
     end
 
@@ -3872,52 +3911,94 @@ do
         tool.RequiresHandle = false
         tool.CanBeDropped = false
 
-        local shoulderConn = nil
+        local ARM_BIND = "MTRN_ArmUp"
+        local baseC0 = nil
+        local posedMotor = nil
+
+        local function findShoulder(c)
+            local upper = c:FindFirstChild("RightUpperArm")
+            if upper then
+                local m = upper:FindFirstChild("RightShoulder")
+                if m and m:IsA("Motor6D") then return m, "R15" end
+            end
+            local upperTorso = c:FindFirstChild("UpperTorso")
+            if upperTorso then
+                local m = upperTorso:FindFirstChild("RightShoulder")
+                if m and m:IsA("Motor6D") then return m, "R15" end
+            end
+            local torso = c:FindFirstChild("Torso")
+            if torso then
+                local m = torso:FindFirstChild("Right Shoulder")
+                if m and m:IsA("Motor6D") then return m, "R6" end
+            end
+            return nil, nil
+        end
+
+        local function poseFor(motor, rig)
+            local src = baseC0 or motor.C0
+            if rig == "R6" then
+                -- 90 = horizontal forward, 135 = 45° above horizontal
+                return CFrame.new(src.Position) * CFrame.Angles(math.rad(135), math.rad(90), 0)
+            end
+            -- R15 shoulder already has its yaw in C0. -90 Z = out to the side,
+            -- -135 Z = 45° above that, so the arm points upward.
+            return src * CFrame.Angles(0, 0, math.rad(-135))
+        end
+
+        local function stopPose()
+            pcall(function() RunService:UnbindFromRenderStep(ARM_BIND) end)
+        end
 
         tool.Equipped:Connect(function()
             local c = LocalPlayer.Character
             if not c then return end
+            local motor, rig = findShoulder(c)
+            if not motor then
+                MTRN.Notify("ArmUpTool", "Right shoulder not found", "Warn")
+                return
+            end
+            posedMotor = motor
+            baseC0 = motor.C0
             local animateScript = c:FindFirstChild("Animate")
-            local wasDisabled = animateScript and animateScript.Disabled
-            tool:SetAttribute("AnimateWasDisabled", wasDisabled)
+            tool:SetAttribute("AnimateWasDisabled", animateScript and animateScript.Disabled or false)
             if animateScript then animateScript.Disabled = true end
 
-            local torso = c:FindFirstChild("UpperTorso") or c:FindFirstChild("Torso")
-            if not torso then return end
-            local shoulder = torso:FindFirstChild("RightShoulder")
-            if not shoulder then return end
-
-            if not tool:GetAttribute("BaseC0") then
-                tool:SetAttribute("BaseC0", shoulder.C0)
-            end
-            local baseC0 = tool:GetAttribute("BaseC0")
-
-            if shoulderConn then shoulderConn:Disconnect() end
-            shoulderConn = RunService.Stepped:Connect(function()
-                if shoulder and shoulder.Parent then
-                    shoulder.C0 = baseC0 * CFrame.Angles(0, 0, math.rad(-135))
+            local pose = poseFor(motor, rig)
+            stopPose()
+            RunService:BindToRenderStep(ARM_BIND, Enum.RenderPriority.Last.Value, function()
+                if not motor.Parent then return end
+                local animateNow = c:FindFirstChild("Animate")
+                if animateNow then animateNow.Disabled = true end
+                local humNow = c:FindFirstChildOfClass("Humanoid")
+                local animator = humNow and humNow:FindFirstChildOfClass("Animator")
+                if animator then
+                    for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+                        if track.IsPlaying then track:Stop(0) end
+                    end
                 end
+                motor.Transform = CFrame.new()
+                motor.C0 = pose
             end)
         end)
 
         tool.Unequipped:Connect(function()
-            if shoulderConn then shoulderConn:Disconnect(); shoulderConn = nil end
+            stopPose()
+            if posedMotor and posedMotor.Parent and baseC0 then
+                posedMotor.C0 = baseC0
+                posedMotor.Transform = CFrame.new()
+            end
+            posedMotor = nil
+            baseC0 = nil
             local c = LocalPlayer.Character
             if not c then return end
             local animateScript = c:FindFirstChild("Animate")
             if animateScript and not tool:GetAttribute("AnimateWasDisabled") then
                 animateScript.Disabled = false
             end
-            local torso = c:FindFirstChild("UpperTorso") or c:FindFirstChild("Torso")
-            if torso then
-                local shoulder = torso:FindFirstChild("RightShoulder")
-                local baseC0 = tool:GetAttribute("BaseC0")
-                if shoulder and baseC0 then shoulder.C0 = baseC0 end
-            end
         end)
 
         tool.Parent = LocalPlayer.Backpack
-        MTRN.Notify("ArmUpTool", "Added to inventory · equip to pose", "Info")
+        MTRN.Notify("ArmUpTool", "Added · equip, right arm 45° up", "Info")
     end
 
     makeActionBtn(charSec, "Spawn SitTool", COLORS.Accent, spawnSitTool, 5)
