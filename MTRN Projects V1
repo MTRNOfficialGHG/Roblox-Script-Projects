@@ -1,3 +1,7 @@
+-- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
+-- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
+--         Coords + Floating Platform draggable (Maus+Touch), Fly ohne BodyVelocity/BodyGyro.
+-- Fling: unverändert, gleiche Technik.
 --[[
     MTRN Projects V1
     Full Version: Info + Player + ESP + Combat + Fling + Visuals + Utility + More Scripts
@@ -1024,9 +1028,33 @@ local function finalizeRewindPlayback()
         hum.WalkSpeed = rewindState.savedWalkSpeed
         rewindState.savedWalkSpeed = nil
     end
+    local hrp = getHRP()
+    if hrp then
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.AssemblyAngularVelocity = Vector3.zero
+    end
     if rewindState.enabled then
         rewindState.recording = true
     end
+end
+
+local function trimRewindToPointer()
+    local count = #rewindState.frames
+    if count == 0 then
+        resetRewindToCurrent()
+        return
+    end
+    local idx = math.clamp(math.floor(rewindState.pointer + 0.5), 1, count)
+    local kept = table.create(idx)
+    for i = 1, idx do
+        kept[i] = rewindState.frames[i]
+    end
+    local hrp = getHRP()
+    if hrp then
+        kept[idx] = { cf = hrp.CFrame, t = tick() }
+    end
+    rewindState.frames = kept
+    rewindState.pointer = #kept
 end
 
 local function startRewindPlayback()
@@ -1049,7 +1077,7 @@ end
 local function stopRewindPlayback()
     if not rewindState.playing then return end
     finalizeRewindPlayback()
-    resetRewindToCurrent()
+    trimRewindToPointer()
 end
 
 RunService.Heartbeat:Connect(function(dt)
@@ -1067,7 +1095,7 @@ RunService.Heartbeat:Connect(function(dt)
         return
     end
 
-    local framesToMove = rewindState.playbackSpeed * 60 * dt
+    local framesToMove = math.min(rewindState.playbackSpeed * 60 * dt, 45)
     rewindState.pointer -= framesToMove
 
     if rewindState.pointer <= 1 then
@@ -1111,22 +1139,23 @@ RunService.Heartbeat:Connect(function()
 end)
 
 local rewindDragging = false
-local rewindDragOffset = Vector2.zero
+local rewindDragStart
+local rewindDragStartPos
 
 rewindBtn.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
        or input.UserInputType == Enum.UserInputType.Touch then
         if rewindState.dragLock then
             rewindDragging = true
-            local mousePos = UserInputService:GetMouseLocation()
-            rewindDragOffset = mousePos - rewindBtn.AbsolutePosition
+            rewindDragStart = input.Position
+            rewindDragStartPos = rewindBtn.Position
         else
             startRewindPlayback()
         end
     elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
         rewindDragging = true
-        local mousePos = UserInputService:GetMouseLocation()
-        rewindDragOffset = mousePos - rewindBtn.AbsolutePosition
+        rewindDragStart = input.Position
+        rewindDragStartPos = rewindBtn.Position
     end
 end)
 
@@ -1143,13 +1172,16 @@ rewindBtn.InputEnded:Connect(function(input)
 end)
 
 UserInputService.InputChanged:Connect(function(input)
-    if not rewindDragging then return end
-    if input.UserInputType == Enum.UserInputType.MouseMovement then
-        local mousePos = UserInputService:GetMouseLocation()
-        local newX = mousePos.X - rewindDragOffset.X
-        local newY = mousePos.Y - rewindDragOffset.Y
-        rewindBtn.Position = UDim2.new(0, newX, 0, newY)
+    if not rewindDragging or not rewindDragStart or not rewindDragStartPos then return end
+    if input.UserInputType ~= Enum.UserInputType.MouseMovement
+        and input.UserInputType ~= Enum.UserInputType.Touch then
+        return
     end
+    local delta = input.Position - rewindDragStart
+    rewindBtn.Position = UDim2.new(
+        rewindDragStartPos.X.Scale, rewindDragStartPos.X.Offset + delta.X,
+        rewindDragStartPos.Y.Scale, rewindDragStartPos.Y.Offset + delta.Y
+    )
 end)
 
 LocalPlayer.CharacterAdded:Connect(function()
@@ -1166,7 +1198,7 @@ MTRN.SetRewindEnabled = function(on)
     if on then
         resetRewindRecording()
         rewindBtn.Visible = true
-        MTRN.Notify("Rewind", "Hold ⏪ or Z · RMB on button to move", "Info")
+        MTRN.Notify("Rewind", "Hold button or Z · Drag Lock moves it (touch + mouse)", "Info")
     else
         rewindState.playing = false
         rewindState.recording = false
@@ -1263,6 +1295,45 @@ end)
 -- ═══════════════════════════════════════════════════════════
 -- 📍 COORDS OVERLAY
 -- ═══════════════════════════════════════════════════════════
+local function makeDraggable(gui)
+    local dragging = false
+    local dragStart
+    local startPos
+    gui.Active = true
+    gui.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        dragging = true
+        dragStart = input.Position
+        startPos = gui.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if not dragging or not dragStart then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement
+            and input.UserInputType ~= Enum.UserInputType.Touch then
+            return
+        end
+        local delta = input.Position - dragStart
+        gui.Position = UDim2.new(
+            startPos.X.Scale, startPos.X.Offset + delta.X,
+            startPos.Y.Scale, startPos.Y.Offset + delta.Y
+        )
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+end
+
 local coordsEnabled = false
 local coordsOverlay = Instance.new("Frame")
 coordsOverlay.Size = UDim2.new(0, 200, 0, 36)
@@ -1271,10 +1342,9 @@ coordsOverlay.BackgroundColor3 = Color3.fromRGB(15, 18, 25)
 coordsOverlay.BackgroundTransparency = 0.25
 coordsOverlay.BorderSizePixel = 0
 coordsOverlay.Visible = false
-coordsOverlay.Active = true
-coordsOverlay.Draggable = true
 coordsOverlay.Parent = ScreenGui
 Instance.new("UICorner", coordsOverlay).CornerRadius = UDim.new(0, 6)
+makeDraggable(coordsOverlay)
 
 local coordsLabel = Instance.new("TextLabel")
 coordsLabel.Size = UDim2.new(1, 0, 1, 0)
@@ -1318,10 +1388,9 @@ floatMiniUI.BackgroundColor3 = COLORS.Background
 floatMiniUI.BackgroundTransparency = 0.05
 floatMiniUI.BorderSizePixel = 0
 floatMiniUI.Visible = false
-floatMiniUI.Active = true
-floatMiniUI.Draggable = true
 floatMiniUI.Parent = ScreenGui
 Instance.new("UICorner", floatMiniUI).CornerRadius = UDim.new(0, 8)
+makeDraggable(floatMiniUI)
 
 local floatMiniTitle = Instance.new("TextLabel")
 floatMiniTitle.Size = UDim2.new(1, -10, 0, 22)
@@ -1857,14 +1926,17 @@ do
     local flyUpBtn = makeFlyBtn("^", 1)
     local flyDownBtn = makeFlyBtn("v", 2)
 
-    local flyBodyVel, flyBodyGyro, flyConnection
+    local flyConnection
 
     local function stopFly()
         if flyConnection then flyConnection:Disconnect(); flyConnection = nil end
-        if flyBodyVel then flyBodyVel:Destroy(); flyBodyVel = nil end
-        if flyBodyGyro then flyBodyGyro:Destroy(); flyBodyGyro = nil end
         local h = getHumanoid()
         if h then h.PlatformStand = false end
+        local hrp = getHRP()
+        if hrp then
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
+        end
         if flyControls then flyControls.Visible = false end
     end
 
@@ -1875,32 +1947,18 @@ do
         if not hrp or not h then return end
         h.PlatformStand = true
 
-        flyBodyVel = Instance.new("BodyVelocity")
-        flyBodyVel.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-        flyBodyVel.Velocity = Vector3.zero
-        flyBodyVel.P = 1250
-        flyBodyVel.Parent = hrp
-
-        flyBodyGyro = Instance.new("BodyGyro")
-        flyBodyGyro.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
-        flyBodyGyro.P = 3000
-        flyBodyGyro.D = 500
-        flyBodyGyro.CFrame = hrp.CFrame
-        flyBodyGyro.Parent = hrp
-
         if UserInputService.TouchEnabled and flyControls then flyControls.Visible = true end
 
-        local cam = workspace.CurrentCamera
-        flyConnection = RunService.RenderStepped:Connect(function()
+        flyConnection = RunService.RenderStepped:Connect(function(dt)
             if not state.flyEnabled then return end
-            if not flyBodyVel or not flyBodyVel.Parent then return end
-            if not flyBodyGyro or not flyBodyGyro.Parent then return end
-            if not cam then cam = workspace.CurrentCamera end
-            if not hrp.Parent then return end
+            hrp = getHRP()
+            h = getHumanoid()
+            local cam = workspace.CurrentCamera
+            if not hrp or not hrp.Parent or not h or not cam then return end
+            if not h.PlatformStand then h.PlatformStand = true end
 
             local look = cam.CFrame.LookVector
             local right = cam.CFrame.RightVector
-            flyBodyGyro.CFrame = flyBodyGyro.CFrame:Lerp(CFrame.new(hrp.Position, hrp.Position + look), 0.15)
 
             local move = Vector3.zero
             local usingKeys = false
@@ -1925,9 +1983,23 @@ do
             if flyUpBtn and flyUpBtn:GetAttribute("Held") then move = move + Vector3.yAxis end
             if flyDownBtn and flyDownBtn:GetAttribute("Held") then move = move - Vector3.yAxis end
 
-            flyBodyVel.Velocity = move.Magnitude > 0.01 and (move.Unit * state.flySpeed) or Vector3.zero
+            local pos = hrp.Position
+            if move.Magnitude > 0.01 then
+                pos = pos + move.Unit * state.flySpeed * dt
+            end
+            local up = math.abs(look.Y) > 0.97 and Vector3.xAxis or Vector3.yAxis
+            local goalRot = CFrame.lookAt(Vector3.zero, look, up).Rotation
+            local blended = hrp.CFrame.Rotation:Lerp(goalRot, math.clamp(dt * 12, 0, 1))
+            hrp.CFrame = CFrame.new(pos) * blended
+            hrp.AssemblyLinearVelocity = Vector3.zero
+            hrp.AssemblyAngularVelocity = Vector3.zero
         end)
     end
+
+    LocalPlayer.CharacterAdded:Connect(function()
+        task.wait(1)
+        if state.flyEnabled then startFly() end
+    end)
 
     createFeature(scroll, {
         Label = "Fly", Keybind = { Default = Enum.KeyCode.F }, Toggle = true,
@@ -2047,7 +2119,7 @@ do
 
     RunService.Heartbeat:Connect(function()
         local h = getHumanoid()
-        if state.walkSpeedEnabled and h and h.WalkSpeed ~= state.walkSpeedValue then h.WalkSpeed = state.walkSpeedValue end
+        if state.walkSpeedEnabled and h and not rewindState.playing and h.WalkSpeed ~= state.walkSpeedValue then h.WalkSpeed = state.walkSpeedValue end
         if state.jumpPowerEnabled and h then
             if h.UseJumpPower ~= true then h.UseJumpPower = true end
             if h.JumpPower ~= state.jumpPowerValue then h.JumpPower = state.jumpPowerValue end
@@ -2315,9 +2387,26 @@ do
     local MOVING_ESP_COLOR = Color3.fromRGB(180, 100, 255)
     local MOVING_VELOCITY_THRESHOLD = 1
     local MOVING_MAX_DISTANCE = 500
-    local MOVING_SCAN_INTERVAL = 0.25
     local MOVING_MAX_HIGHLIGHTS = 200
-    local movingState = { highlights = {}, scanAccum = 0 }
+    local MOVING_SCAN_BUDGET = 450
+    local movingState = { highlights = {} }
+    local movingPartsList = {}
+    local movingKnown = {}
+    local movingIndex = 1
+
+    local function trackMovingPart(obj)
+        if not obj:IsA("BasePart") or movingKnown[obj] then return end
+        movingKnown[obj] = true
+        table.insert(movingPartsList, obj)
+    end
+
+    task.spawn(function()
+        local desc = workspace:GetDescendants()
+        for i = 1, #desc do
+            trackMovingPart(desc[i])
+            if i % 800 == 0 then task.wait() end
+        end
+    end)
 
     local function addMovingHighlight(part)
         if movingState.highlights[part] or not part or not part.Parent then return end
@@ -2325,16 +2414,14 @@ do
         for _ in pairs(movingState.highlights) do count += 1 end
         if count >= MOVING_MAX_HIGHLIGHTS then return end
         local hl = Instance.new("Highlight")
-        hl.FillColor = MOVING_ESP_COLOR; hl.OutlineColor = MOVING_ESP_COLOR
-        hl.FillTransparency = 0.5; hl.OutlineTransparency = 0
+        hl.FillColor = MOVING_ESP_COLOR
+        hl.OutlineColor = MOVING_ESP_COLOR
+        hl.FillTransparency = 0.5
+        hl.OutlineTransparency = 0
         hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        hl.Adornee = part
         hl.Parent = part
         movingState.highlights[part] = hl
-    end
-
-    local function removeMovingHighlight(part)
-        local hl = movingState.highlights[part]
-        if hl then pcall(function() hl:Destroy() end); movingState.highlights[part] = nil end
     end
 
     local function clearAllMovingHighlights()
@@ -2343,40 +2430,65 @@ do
     end
     MTRN.clearAllMovingHighlights = clearAllMovingHighlights
 
+    workspace.DescendantAdded:Connect(trackMovingPart)
     workspace.DescendantRemoving:Connect(function(obj)
+        if movingKnown[obj] then movingKnown[obj] = nil end
         if movingState.highlights[obj] then movingState.highlights[obj] = nil end
     end)
 
-    RunService.Heartbeat:Connect(function(dt)
+    RunService.Heartbeat:Connect(function()
         if not esState.movingParts then
             if next(movingState.highlights) ~= nil then clearAllMovingHighlights() end
             return
         end
-        movingState.scanAccum += dt
-        if movingState.scanAccum < MOVING_SCAN_INTERVAL then return end
-        movingState.scanAccum = 0
         local cam = workspace.CurrentCamera
         if not cam then return end
         local camPos = cam.CFrame.Position
-        local toRemove = {}
-        for part in pairs(movingState.highlights) do
-            if not part or not part.Parent then table.insert(toRemove, part)
+        local maxDist2 = MOVING_MAX_DISTANCE * MOVING_MAX_DISTANCE
+
+        for part, hl in pairs(movingState.highlights) do
+            if not part.Parent then
+                movingState.highlights[part] = nil
             else
-                local ok, vel = pcall(function() return part.AssemblyLinearVelocity end)
-                if not ok or not vel or vel.Magnitude < MOVING_VELOCITY_THRESHOLD or (part.Position - camPos).Magnitude > MOVING_MAX_DISTANCE then
-                    table.insert(toRemove, part)
+                local p = part.Position
+                local dx, dy, dz = p.X - camPos.X, p.Y - camPos.Y, p.Z - camPos.Z
+                local vel = part.AssemblyLinearVelocity
+                if (dx * dx + dy * dy + dz * dz) > maxDist2 or vel.Magnitude < MOVING_VELOCITY_THRESHOLD then
+                    pcall(function() hl:Destroy() end)
+                    movingState.highlights[part] = nil
                 end
             end
         end
-        for _, p in ipairs(toRemove) do removeMovingHighlight(p) end
-        for _, obj in ipairs(workspace:GetDescendants()) do
-            if obj:IsA("BasePart") and not movingState.highlights[obj] then
-                local ok, vel = pcall(function() return obj.AssemblyLinearVelocity end)
-                if ok and vel and vel.Magnitude >= MOVING_VELOCITY_THRESHOLD and (obj.Position - camPos).Magnitude <= MOVING_MAX_DISTANCE then
-                    addMovingHighlight(obj)
+
+        local list = movingPartsList
+        local n = #list
+        if n == 0 then return end
+        local budget = MOVING_SCAN_BUDGET
+        local i = movingIndex
+        while budget > 0 and n > 0 do
+            if i > n then i = 1 end
+            local part = list[i]
+            if not part or not part.Parent then
+                if part then movingKnown[part] = nil end
+                list[i] = list[n]
+                list[n] = nil
+                n -= 1
+            else
+                if not movingState.highlights[part] then
+                    local p = part.Position
+                    local dx, dy, dz = p.X - camPos.X, p.Y - camPos.Y, p.Z - camPos.Z
+                    if (dx * dx + dy * dy + dz * dz) <= maxDist2 then
+                        local vel = part.AssemblyLinearVelocity
+                        if vel.Magnitude >= MOVING_VELOCITY_THRESHOLD then
+                            addMovingHighlight(part)
+                        end
+                    end
                 end
+                i += 1
             end
+            budget -= 1
         end
+        movingIndex = i
     end)
 end
 
@@ -3691,23 +3803,21 @@ do
         OnToggle = function(on) antiAfkEnabled = on end,
     }).Frame.LayoutOrder = 1
 
-    task.spawn(function()
-        while ScreenGui.Parent do
-            task.wait(55)
-            if antiAfkEnabled then
-                pcall(function()
-                    local vu = Instance.new("VirtualUser")
-                    vu.Parent = game:GetService("VirtualUser")
-                    vu:CaptureController()
-                    vu:ClickButton2(Vector2.new())
-                end)
-            end
-        end
-    end)
+    do
+        local VirtualUser
+        pcall(function() VirtualUser = game:GetService("VirtualUser") end)
+        LocalPlayer.Idled:Connect(function()
+            if not antiAfkEnabled or not VirtualUser then return end
+            pcall(function()
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton2(Vector2.new())
+            end)
+        end)
+    end
 
     createFeature(charSec, {
         Label = "Rewind",
-        SubLabel = "Hold ⏪ or Z · RMB on button to move",
+        SubLabel = "Hold button or Z · path stays until you reach the start",
         Toggle = true,
         Slider = { 100, 300, 120 },
         OnToggle = function(on) MTRN.SetRewindEnabled(on) end,
@@ -3716,7 +3826,7 @@ do
 
     createFeature(charSec, {
         Label = "Rewind Drag Lock",
-        SubLabel = "Button becomes pure drag (no rewind)",
+        SubLabel = "Pure drag, also with touch. No rewind while on",
         Toggle = true,
         ToggleDefault = false,
         OnToggle = function(on) rewindState.dragLock = on end,
