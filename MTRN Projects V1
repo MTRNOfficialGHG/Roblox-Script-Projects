@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 3: ArmUp R15 zeigt nach vorne (45°), Pose wird für andere Spieler replicated.
+-- Update 4: Arm zeigt nach vorne (45°), ESP Master-Switch, ESP ohne Drawing-API (Handy).
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -26,6 +26,7 @@ local LocalPlayer = Players.LocalPlayer
 
 if game.CoreGui:FindFirstChild("MTRN_UI") then game.CoreGui.MTRN_UI:Destroy() end
 if game.CoreGui:FindFirstChild("MTRN_Loading") then game.CoreGui.MTRN_Loading:Destroy() end
+if game.CoreGui:FindFirstChild("MTRN_ESP") then game.CoreGui.MTRN_ESP:Destroy() end
 
 local ANIM_LEVELS = { Disabled = 0, Minimal = 0.5, Normal = 1.0, Enhanced = 1.4 }
 local ANIM_CURRENT = "Normal"
@@ -2192,7 +2193,15 @@ do
     esp.PaddingBottom = UDim.new(0, 8)
     esp.Parent = es
 
-    local esState = { chams = false, box = false, name = false, distance = false, hpBar = false, skeleton = false, teamCheck = false, tracers = false, movingParts = false }
+    local esState = { master = false, chams = false, box = false, name = false, distance = false, hpBar = false, skeleton = false, teamCheck = false, tracers = false, movingParts = false }
+
+    createFeature(es, {
+        Label = "ESP",
+        SubLabel = "Master switch. Nothing shows until this is on",
+        Keybind = { Default = nil },
+        Toggle = true,
+        OnToggle = function(on) esState.master = on end,
+    }).Frame.LayoutOrder = 0
 
     createFeature(es, { Label = "Chams ESP", Toggle = true, OnToggle = function(on) esState.chams = on end }).Frame.LayoutOrder = 1
     createFeature(es, { Label = "Box ESP", Toggle = true, OnToggle = function(on) esState.box = on end }).Frame.LayoutOrder = 2
@@ -2204,7 +2213,15 @@ do
     createFeature(es, { Label = "Tracers ESP", SubLabel = "Line from your character to enemies", Toggle = true, OnToggle = function(on) esState.tracers = on end }).Frame.LayoutOrder = 8
     createFeature(es, { Label = "Moving Parts ESP", SubLabel = "Purple chams on everything that moves", Toggle = true, OnToggle = function(on) esState.movingParts = on end }).Frame.LayoutOrder = 9
 
-    local HAS_DRAWING = (typeof(Drawing) == "table" and typeof(Drawing.new) == "function")
+    if game.CoreGui:FindFirstChild("MTRN_ESP") then game.CoreGui.MTRN_ESP:Destroy() end
+    local espGui = Instance.new("ScreenGui")
+    espGui.Name = "MTRN_ESP"
+    espGui.ResetOnSpawn = false
+    espGui.IgnoreGuiInset = true
+    espGui.DisplayOrder = 20
+    espGui.Parent = game.CoreGui
+    MTRN.EspGui = espGui
+
     local ESP_COLORS = { Enemy = Color3.fromRGB(255, 70, 70), Team = Color3.fromRGB(90, 220, 110) }
     local SKELETON_R15 = {
         {"Head","UpperTorso"},{"UpperTorso","LowerTorso"},
@@ -2227,24 +2244,80 @@ do
         if r > 0.6 then return Color3.fromRGB(90, 220, 110) elseif r > 0.3 then return Color3.fromRGB(245, 205, 70) else return Color3.fromRGB(230, 60, 60) end
     end
 
+
+    local function guiLine()
+        local f = Instance.new("Frame")
+        f.AnchorPoint = Vector2.new(0.5, 0.5)
+        f.BorderSizePixel = 0
+        f.BackgroundColor3 = Color3.new(1, 1, 1)
+        f.Visible = false
+        f.ZIndex = 6
+        f.Parent = espGui
+        return f
+    end
+
+    local function placeLine(f, a, b, color, thick)
+        local d = b - a
+        local len = d.Magnitude
+        if len < 1 then f.Visible = false return end
+        f.Visible = true
+        f.BackgroundColor3 = color
+        f.Size = UDim2.fromOffset(len, thick or 2)
+        f.Position = UDim2.fromOffset((a.X + b.X) * 0.5, (a.Y + b.Y) * 0.5)
+        f.Rotation = math.deg(math.atan2(d.Y, d.X))
+    end
+
     local function createEspData(plr)
-        if not HAS_DRAWING then return nil end
+        local box = Instance.new("Frame")
+        box.BackgroundTransparency = 1
+        box.BorderSizePixel = 0
+        box.Visible = false
+        box.ZIndex = 6
+        box.Parent = espGui
+        local stroke = Instance.new("UIStroke")
+        stroke.Thickness = 1.5
+        stroke.Parent = box
+
+        local name = Instance.new("TextLabel")
+        name.BackgroundTransparency = 1
+        name.Size = UDim2.fromOffset(140, 16)
+        name.Font = Enum.Font.GothamBold
+        name.TextSize = 14
+        name.TextStrokeTransparency = 0.35
+        name.TextXAlignment = Enum.TextXAlignment.Center
+        name.Visible = false
+        name.ZIndex = 7
+        name.Parent = espGui
+
+        local distL = Instance.new("TextLabel")
+        distL.BackgroundTransparency = 1
+        distL.Size = UDim2.fromOffset(140, 14)
+        distL.Font = Enum.Font.Gotham
+        distL.TextSize = 12
+        distL.TextStrokeTransparency = 0.35
+        distL.TextXAlignment = Enum.TextXAlignment.Center
+        distL.Visible = false
+        distL.ZIndex = 7
+        distL.Parent = espGui
+
+        local hpBg = Instance.new("Frame")
+        hpBg.BorderSizePixel = 0
+        hpBg.BackgroundColor3 = Color3.new(0, 0, 0)
+        hpBg.BackgroundTransparency = 0.35
+        hpBg.Visible = false
+        hpBg.ZIndex = 6
+        hpBg.Parent = espGui
+        local hpFill = Instance.new("Frame")
+        hpFill.BorderSizePixel = 0
+        hpFill.Visible = false
+        hpFill.ZIndex = 7
+        hpFill.Parent = espGui
+
         local d = {
-            box = Drawing.new("Square"), boxOutline = Drawing.new("Square"),
-            name = Drawing.new("Text"), distance = Drawing.new("Text"),
-            hpBarBg = Drawing.new("Square"), hpBarFill = Drawing.new("Square"),
-            tracerOutline = Drawing.new("Line"), tracer = Drawing.new("Line"),
-            skeleton = {}, highlight = nil,
+            box = box, stroke = stroke, name = name, distance = distL,
+            hpBarBg = hpBg, hpBarFill = hpFill,
+            tracer = guiLine(), skeleton = {}, highlight = nil,
         }
-        d.box.Thickness = 1; d.box.Filled = false; d.box.Transparency = 1; d.box.Visible = false
-        d.boxOutline.Thickness = 3; d.boxOutline.Filled = false
-        d.boxOutline.Color = Color3.new(0, 0, 0); d.boxOutline.Transparency = 0.4; d.boxOutline.Visible = false
-        d.name.Size = 14; d.name.Center = true; d.name.Outline = true; d.name.OutlineColor = Color3.new(0,0,0); d.name.Visible = false
-        d.distance.Size = 12; d.distance.Center = true; d.distance.Outline = true; d.distance.OutlineColor = Color3.new(0,0,0); d.distance.Visible = false
-        d.hpBarBg.Filled = true; d.hpBarBg.Color = Color3.new(0,0,0); d.hpBarBg.Transparency = 0.4; d.hpBarBg.Visible = false
-        d.hpBarFill.Filled = true; d.hpBarFill.Transparency = 1; d.hpBarFill.Visible = false
-        d.tracerOutline.Thickness = 3; d.tracerOutline.Color = Color3.new(0,0,0); d.tracerOutline.Transparency = 0.5; d.tracerOutline.Visible = false
-        d.tracer.Thickness = 1; d.tracer.Transparency = 1; d.tracer.Visible = false
         espCache[plr] = d
         return d
     end
@@ -2253,10 +2326,9 @@ do
         local d = espCache[plr]
         if not d then return end
         pcall(function()
-            for _, v in pairs(d.skeleton) do v:Remove() end
-            d.box:Remove(); d.boxOutline:Remove(); d.name:Remove()
-            d.distance:Remove(); d.hpBarBg:Remove(); d.hpBarFill:Remove()
-            d.tracerOutline:Remove(); d.tracer:Remove()
+            d.box:Destroy(); d.name:Destroy(); d.distance:Destroy()
+            d.hpBarBg:Destroy(); d.hpBarFill:Destroy(); d.tracer:Destroy()
+            for _, l in pairs(d.skeleton) do l:Destroy() end
             if d.highlight then d.highlight:Destroy() end
         end)
         espCache[plr] = nil
@@ -2264,10 +2336,12 @@ do
 
     local function hideAllEsp(d)
         if not d then return end
-        d.box.Visible = false; d.boxOutline.Visible = false
-        d.name.Visible = false; d.distance.Visible = false
-        d.hpBarBg.Visible = false; d.hpBarFill.Visible = false
-        d.tracerOutline.Visible = false; d.tracer.Visible = false
+        d.box.Visible = false
+        d.name.Visible = false
+        d.distance.Visible = false
+        d.hpBarBg.Visible = false
+        d.hpBarFill.Visible = false
+        d.tracer.Visible = false
         for _, l in pairs(d.skeleton) do l.Visible = false end
         if d.highlight then d.highlight.Enabled = false end
     end
@@ -2276,17 +2350,14 @@ do
         local r15 = ch:FindFirstChild("UpperTorso") ~= nil
         local conn = r15 and SKELETON_R15 or SKELETON_R6
         if #d.skeleton == #conn then return conn end
-        for _, l in pairs(d.skeleton) do l:Remove() end
+        for _, l in pairs(d.skeleton) do l:Destroy() end
         d.skeleton = {}
-        for i = 1, #conn do
-            local l = Drawing.new("Line")
-            l.Thickness = 1; l.Transparency = 1; l.Visible = false
-            d.skeleton[i] = l
-        end
+        for i = 1, #conn do d.skeleton[i] = guiLine() end
         return conn
     end
 
     local function updateEspFor(plr, d, cam)
+        if not esState.master then hideAllEsp(d); return end
         local ch = plr.Character
         if not ch then hideAllEsp(d); return end
         local hrp = ch:FindFirstChild("HumanoidRootPart")
@@ -2304,33 +2375,16 @@ do
         local height = onScreen and math.abs(bot.Y - top.Y) or 0
 
         if esState.tracers then
-            local camPos = cam.CFrame.Position
             local vp = cam.ViewportSize
-            local originX, originY
-            local firstPerson = myHrp and (camPos - myHrp.Position).Magnitude < 2.5
-            if firstPerson then originX = vp.X/2; originY = vp.Y/2
-            elseif myHrp then
-                local os = cam:WorldToViewportPoint(myHrp.Position)
-                if os.Z > 0 then originX = os.X; originY = os.Y else originX = vp.X/2; originY = vp.Y/2 end
-            else originX = vp.X/2; originY = vp.Y/2 end
-
-            local tw = hrp.Position + Vector3.new(0, 2, 0)
-            local toT = tw - camPos
-            local dx, dy, dz = toT:Dot(cam.CFrame.RightVector), toT:Dot(cam.CFrame.UpVector), toT:Dot(cam.CFrame.LookVector)
-            local sx, sy
-            if dz > 0.01 then
-                local p = cam:WorldToViewportPoint(tw); sx = p.X; sy = p.Y
-            else
-                local az = math.max(math.abs(dz), 0.01)
-                sx = vp.X/2 + math.clamp(dx/az, -2, 2) * (vp.X/2)
-                sy = vp.Y/2 - math.clamp(dy/az, -2, 2) * (vp.Y/2)
+            local origin = Vector2.new(vp.X * 0.5, vp.Y)
+            if myHrp then
+                local os, on = cam:WorldToViewportPoint(myHrp.Position)
+                if on and os.Z > 0 then origin = Vector2.new(os.X, os.Y) end
             end
-            sx = math.clamp(sx, 0, vp.X); sy = math.clamp(sy, 0, vp.Y)
-            local tv = Vector2.new(sx, sy)
-            d.tracerOutline.From = Vector2.new(originX, originY); d.tracerOutline.To = tv; d.tracerOutline.Visible = true
-            d.tracer.From = Vector2.new(originX, originY); d.tracer.To = tv; d.tracer.Color = color; d.tracer.Visible = true
+            local tp = cam:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2, 0))
+            placeLine(d.tracer, origin, Vector2.new(tp.X, tp.Y), color, 2)
         else
-            d.tracerOutline.Visible = false; d.tracer.Visible = false
+            d.tracer.Visible = false
         end
 
         if esState.chams then
@@ -2338,21 +2392,24 @@ do
                 if d.highlight then d.highlight:Destroy() end
                 local hl = Instance.new("Highlight")
                 hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-                hl.FillTransparency = 0.55; hl.OutlineTransparency = 0
+                hl.FillTransparency = 0.55
+                hl.OutlineTransparency = 0
                 hl.Parent = ch
                 d.highlight = hl
             end
             d.highlight.FillColor = color
             d.highlight.OutlineColor = Color3.new(1, 1, 1)
             d.highlight.Enabled = true
-        else
-            if d.highlight then d.highlight.Enabled = false end
+        elseif d.highlight then
+            d.highlight.Enabled = false
         end
 
         if not onScreen then
-            d.box.Visible = false; d.boxOutline.Visible = false
-            d.name.Visible = false; d.distance.Visible = false
-            d.hpBarBg.Visible = false; d.hpBarFill.Visible = false
+            d.box.Visible = false
+            d.name.Visible = false
+            d.distance.Visible = false
+            d.hpBarBg.Visible = false
+            d.hpBarFill.Visible = false
             for _, l in pairs(d.skeleton) do l.Visible = false end
             return
         end
@@ -2362,66 +2419,93 @@ do
         local py = top.Y
 
         if esState.box then
-            d.boxOutline.Position = Vector2.new(px, py); d.boxOutline.Size = Vector2.new(w, height); d.boxOutline.Visible = true
-            d.box.Position = Vector2.new(px, py); d.box.Size = Vector2.new(w, height); d.box.Color = color; d.box.Visible = true
-        else d.box.Visible = false; d.boxOutline.Visible = false end
+            d.box.Position = UDim2.fromOffset(px, py)
+            d.box.Size = UDim2.fromOffset(w, height)
+            d.stroke.Color = color
+            d.box.Visible = true
+        else
+            d.box.Visible = false
+        end
 
         if esState.name then
-            d.name.Position = Vector2.new(top.X, py - 18); d.name.Text = plr.Name; d.name.Color = color; d.name.Visible = true
-        else d.name.Visible = false end
+            d.name.Position = UDim2.fromOffset(top.X - 70, py - 18)
+            d.name.Text = plr.Name
+            d.name.TextColor3 = color
+            d.name.Visible = true
+        else
+            d.name.Visible = false
+        end
 
         if esState.distance then
-            d.distance.Position = Vector2.new(top.X, py + height + 2); d.distance.Text = "[" .. dist .. " studs]"; d.distance.Color = color; d.distance.Visible = true
-        else d.distance.Visible = false end
+            d.distance.Position = UDim2.fromOffset(top.X - 70, py + height + 2)
+            d.distance.Text = "[" .. dist .. " studs]"
+            d.distance.TextColor3 = color
+            d.distance.Visible = true
+        else
+            d.distance.Visible = false
+        end
 
         if esState.hpBar then
             local bw = 4
             local bx = px - bw - 3
-            d.hpBarBg.Position = Vector2.new(bx, py); d.hpBarBg.Size = Vector2.new(bw, height); d.hpBarBg.Visible = true
             local hr = math.clamp(h.Health / math.max(h.MaxHealth, 1), 0, 1)
             local fh = height * hr
-            d.hpBarFill.Position = Vector2.new(bx, py + (height - fh)); d.hpBarFill.Size = Vector2.new(bw, fh)
-            d.hpBarFill.Color = getHpColor(h.Health, h.MaxHealth); d.hpBarFill.Visible = true
-        else d.hpBarBg.Visible = false; d.hpBarFill.Visible = false end
+            d.hpBarBg.Position = UDim2.fromOffset(bx, py)
+            d.hpBarBg.Size = UDim2.fromOffset(bw, height)
+            d.hpBarBg.Visible = true
+            d.hpBarFill.Position = UDim2.fromOffset(bx, py + (height - fh))
+            d.hpBarFill.Size = UDim2.fromOffset(bw, fh)
+            d.hpBarFill.BackgroundColor3 = getHpColor(h.Health, h.MaxHealth)
+            d.hpBarFill.Visible = true
+        else
+            d.hpBarBg.Visible = false
+            d.hpBarFill.Visible = false
+        end
 
         if esState.skeleton then
             local conn = ensureSkeletonLines(d, ch)
             for i, cn in ipairs(conn) do
-                local p1 = ch:FindFirstChild(cn[1]); local p2 = ch:FindFirstChild(cn[2]); local ln = d.skeleton[i]
+                local p1 = ch:FindFirstChild(cn[1])
+                local p2 = ch:FindFirstChild(cn[2])
+                local ln = d.skeleton[i]
                 if p1 and p2 and ln then
                     local s1, o1 = cam:WorldToViewportPoint(p1.Position)
                     local s2, o2 = cam:WorldToViewportPoint(p2.Position)
                     if o1 and o2 and s1.Z > 0 and s2.Z > 0 then
-                        ln.From = Vector2.new(s1.X, s1.Y); ln.To = Vector2.new(s2.X, s2.Y); ln.Color = color; ln.Visible = true
-                    else ln.Visible = false end
-                elseif ln then ln.Visible = false end
-            end
-        else for _, l in pairs(d.skeleton) do l.Visible = false end end
-    end
-
-    if HAS_DRAWING then
-        for _, plr in ipairs(Players:GetPlayers()) do
-            if plr ~= LocalPlayer then createEspData(plr) end
-        end
-        Players.PlayerAdded:Connect(function(plr) if plr ~= LocalPlayer then createEspData(plr) end end)
-        Players.PlayerRemoving:Connect(function(plr) removeEspData(plr) end)
-
-        RunService.RenderStepped:Connect(function()
-            local anyOn = esState.chams or esState.box or esState.name or esState.distance or esState.hpBar or esState.skeleton or esState.tracers
-            local cam = workspace.CurrentCamera
-            if not cam then return end
-            for _, plr in ipairs(Players:GetPlayers()) do
-                if plr ~= LocalPlayer then
-                    local d = espCache[plr] or createEspData(plr)
-                    if d then
-                        if anyOn then updateEspFor(plr, d, cam) else hideAllEsp(d) end
+                        placeLine(ln, Vector2.new(s1.X, s1.Y), Vector2.new(s2.X, s2.Y), color, 2)
+                    else
+                        ln.Visible = false
                     end
+                elseif ln then
+                    ln.Visible = false
                 end
             end
-        end)
-    else
-        warn("[MTRN] Drawing API nicht verfuegbar - ESP deaktiviert.")
+        else
+            for _, l in pairs(d.skeleton) do l.Visible = false end
+        end
     end
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then createEspData(plr) end
+    end
+    Players.PlayerAdded:Connect(function(plr)
+        if plr ~= LocalPlayer then createEspData(plr) end
+    end)
+    Players.PlayerRemoving:Connect(function(plr) removeEspData(plr) end)
+
+    RunService.RenderStepped:Connect(function()
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local anyOn = esState.master and (esState.chams or esState.box or esState.name or esState.distance or esState.hpBar or esState.skeleton or esState.tracers)
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LocalPlayer then
+                local d = espCache[plr] or createEspData(plr)
+                if d then
+                    if anyOn then updateEspFor(plr, d, cam) else hideAllEsp(d) end
+                end
+            end
+        end
+    end)
 
     local MOVING_ESP_COLOR = Color3.fromRGB(180, 100, 255)
     local MOVING_VELOCITY_THRESHOLD = 1
@@ -2476,7 +2560,7 @@ do
     end)
 
     RunService.Heartbeat:Connect(function()
-        if not esState.movingParts then
+        if not esState.master or not esState.movingParts then
             if next(movingState.highlights) ~= nil then clearAllMovingHighlights() end
             return
         end
@@ -4406,6 +4490,7 @@ do
         if MTRN.clearAllMovingHighlights then MTRN.clearAllMovingHighlights() end
         if MTRN.StopRewind then MTRN.StopRewind() end
         if MTRN.LoadingGui and MTRN.LoadingGui.Parent then MTRN.LoadingGui:Destroy() end
+        if MTRN.EspGui and MTRN.EspGui.Parent then MTRN.EspGui:Destroy() end
         ScreenGui:Destroy()
     end)
     NoBtn.MouseButton1Click:Connect(function() CF.Visible = false end)
