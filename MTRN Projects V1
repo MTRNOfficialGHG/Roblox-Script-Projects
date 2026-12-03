@@ -1,6 +1,6 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
+-- Update 3: ArmUp R15 zeigt nach vorne (45°), Pose wird für andere Spieler replicated.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
---            ArmUpTool: rechter Arm zeigt 45° nach oben (R15 + R6).
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
 -- Fling: unverändert, gleiche Technik.
@@ -3914,6 +3914,7 @@ do
         local ARM_BIND = "MTRN_ArmUp"
         local baseC0 = nil
         local posedMotor = nil
+        local pointTrack = nil
 
         local function findShoulder(c)
             local upper = c:FindFirstChild("RightUpperArm")
@@ -3940,13 +3941,65 @@ do
                 -- 90 = horizontal forward, 135 = 45° above horizontal
                 return CFrame.new(src.Position) * CFrame.Angles(math.rad(135), math.rad(90), 0)
             end
-            -- R15 shoulder already has its yaw in C0. -90 Z = out to the side,
-            -- -135 Z = 45° above that, so the arm points upward.
-            return src * CFrame.Angles(0, 0, math.rad(-135))
+            -- R15 local Z swings the arm out to the side. Local X pitches it forward.
+            -- 90° = straight ahead, 135° = 45° above horizontal.
+            return src * CFrame.Angles(math.rad(135), 0, 0)
+        end
+
+        local function pushArmReplication(motor, rel)
+            local x, y, z = rel:ToOrientation()
+            local ang = Vector3.new(x, y, z)
+            pcall(function()
+                if typeof(setscriptable) == "function" then
+                    setscriptable(motor, "ReplicateCurrentAngle6D", true)
+                end
+            end)
+            pcall(function()
+                motor.ReplicateCurrentAngle6D = ang
+            end)
+            pcall(function()
+                if typeof(sethiddenproperty) == "function" then
+                    sethiddenproperty(motor, "ReplicateCurrentAngle6D", ang)
+                end
+            end)
+        end
+
+        local function clearArmReplication(motor)
+            if not motor then return end
+            pcall(function() motor.ReplicateCurrentAngle6D = Vector3.zero end)
+            pcall(function()
+                if typeof(sethiddenproperty) == "function" then
+                    sethiddenproperty(motor, "ReplicateCurrentAngle6D", Vector3.zero)
+                end
+            end)
         end
 
         local function stopPose()
             pcall(function() RunService:UnbindFromRenderStep(ARM_BIND) end)
+            if pointTrack then
+                pcall(function() pointTrack:Stop(0.1) end)
+                pointTrack = nil
+            end
+        end
+
+        local function playPointFallback(c, rig)
+            local hum = c:FindFirstChildOfClass("Humanoid")
+            if not hum then return end
+            local animator = hum:FindFirstChildOfClass("Animator")
+            if not animator then return end
+            local anim = Instance.new("Animation")
+            anim.AnimationId = (rig == "R6") and "rbxassetid://128853357" or "rbxassetid://12521007694"
+            local ok, track = pcall(function() return animator:LoadAnimation(anim) end)
+            if not ok or not track then return end
+            pointTrack = track
+            track.Priority = Enum.AnimationPriority.Action4
+            track.Looped = true
+            track:Play(0.1, 1, 1)
+            task.delay(0.4, function()
+                if pointTrack == track and track.IsPlaying then
+                    track:AdjustSpeed(0)
+                end
+            end)
         end
 
         tool.Equipped:Connect(function()
@@ -3964,26 +4017,39 @@ do
             if animateScript then animateScript.Disabled = true end
 
             local pose = poseFor(motor, rig)
+            local rel = baseC0:Inverse() * pose
+            local canReplicate = (typeof(sethiddenproperty) == "function") or (typeof(setscriptable) == "function")
             stopPose()
+            if not canReplicate then
+                if animateScript then animateScript.Disabled = false end
+                playPointFallback(c, rig)
+            end
             RunService:BindToRenderStep(ARM_BIND, Enum.RenderPriority.Last.Value, function()
                 if not motor.Parent then return end
-                local animateNow = c:FindFirstChild("Animate")
-                if animateNow then animateNow.Disabled = true end
-                local humNow = c:FindFirstChildOfClass("Humanoid")
-                local animator = humNow and humNow:FindFirstChildOfClass("Animator")
-                if animator then
-                    for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
-                        if track.IsPlaying then track:Stop(0) end
+                if canReplicate then
+                    local animateNow = c:FindFirstChild("Animate")
+                    if animateNow then animateNow.Disabled = true end
+                    local humNow = c:FindFirstChildOfClass("Humanoid")
+                    local animator = humNow and humNow:FindFirstChildOfClass("Animator")
+                    if animator then
+                        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
+                            if track ~= pointTrack and track.IsPlaying then track:Stop(0) end
+                        end
                     end
                 end
                 motor.Transform = CFrame.new()
                 motor.C0 = pose
+                if canReplicate then
+                    pushArmReplication(motor, rel)
+                end
             end)
+            tool:SetAttribute("CanReplicate", canReplicate)
         end)
 
         tool.Unequipped:Connect(function()
             stopPose()
             if posedMotor and posedMotor.Parent and baseC0 then
+                clearArmReplication(posedMotor)
                 posedMotor.C0 = baseC0
                 posedMotor.Transform = CFrame.new()
             end
@@ -3998,7 +4064,12 @@ do
         end)
 
         tool.Parent = LocalPlayer.Backpack
-        MTRN.Notify("ArmUpTool", "Added · equip, right arm 45° up", "Info")
+        local canReplicate = (typeof(sethiddenproperty) == "function") or (typeof(setscriptable) == "function")
+        if canReplicate then
+            MTRN.Notify("ArmUpTool", "Added · arm 45° forward, other players can see it", "Info")
+        else
+            MTRN.Notify("ArmUpTool", "Added · others see the Point emote (joint replicate unavailable)", "Warn")
+        end
     end
 
     makeActionBtn(charSec, "Spawn SitTool", COLORS.Accent, spawnSitTool, 5)
