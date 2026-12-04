@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 5: Arm zeigt nach vorne (Zielrichtung), ESP-Farben + Dicke werden gespeichert, Auto-Run nach Hop.
+-- Update 6: ArmUp wird für andere Spieler replicated (Gelenk-Winkel, lokal bleibt 45°).
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -4230,6 +4230,39 @@ do
             return nil
         end
 
+        local function canReplicateMotor()
+            return typeof(sethiddenproperty) == "function" or typeof(setscriptable) == "function"
+        end
+
+        local function pushAngle(motor, cf)
+            if not motor then return end
+            local x, y, z = cf:ToEulerAnglesXYZ()
+            local ang = Vector3.new(x, y, z)
+            pcall(function()
+                if typeof(setscriptable) == "function" then
+                    setscriptable(motor, "ReplicateCurrentAngle6D", true)
+                end
+            end)
+            pcall(function()
+                if typeof(sethiddenproperty) == "function" then
+                    sethiddenproperty(motor, "ReplicateCurrentAngle6D", ang)
+                else
+                    motor.ReplicateCurrentAngle6D = ang
+                end
+            end)
+        end
+
+        local function clearAngle(motor)
+            if not motor then return end
+            pcall(function()
+                if typeof(sethiddenproperty) == "function" then
+                    sethiddenproperty(motor, "ReplicateCurrentAngle6D", Vector3.zero)
+                else
+                    motor.ReplicateCurrentAngle6D = Vector3.zero
+                end
+            end)
+        end
+
         local function stopPose()
             pcall(function() RunService:UnbindFromRenderStep(ARM_BIND) end)
         end
@@ -4247,9 +4280,15 @@ do
             elbowMotor = findElbow(c)
             elbowC0 = elbowMotor and elbowMotor.C0 or nil
             local pose = poseFor(motor)
+            local rel = baseC0:Inverse() * pose
+            local replicate = canReplicateMotor()
+            tool:SetAttribute("CanReplicate", replicate)
             stopPose()
             RunService:BindToRenderStep(ARM_BIND, Enum.RenderPriority.Last.Value, function()
                 if not motor.Parent then return end
+                if replicate then
+                    pushAngle(motor, rel)
+                end
                 motor.Transform = CFrame.new()
                 motor.C0 = pose
                 if elbowMotor and elbowMotor.Parent and elbowC0 then
@@ -4262,6 +4301,7 @@ do
         tool.Unequipped:Connect(function()
             stopPose()
             if posedMotor and posedMotor.Parent and baseC0 then
+                clearAngle(posedMotor)
                 posedMotor.C0 = baseC0
                 posedMotor.Transform = CFrame.new()
             end
@@ -4272,7 +4312,11 @@ do
         end)
 
         tool.Parent = LocalPlayer.Backpack
-        MTRN.Notify("ArmUpTool", "Right arm points forward, 45° up", "Info")
+        if canReplicateMotor() then
+            MTRN.Notify("ArmUpTool", "45° forward. Other players get the joint angle", "Info")
+        else
+            MTRN.Notify("ArmUpTool", "Only you can see it. This executor cannot replicate joints", "Warn")
+        end
     end
 
     makeActionBtn(charSec, "Spawn SitTool", COLORS.Accent, spawnSitTool, 5)
