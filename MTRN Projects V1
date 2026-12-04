@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 4: Arm zeigt nach vorne (45°), ESP Master-Switch, ESP ohne Drawing-API (Handy).
+-- Update 5: Arm zeigt nach vorne (Zielrichtung), ESP-Farben + Dicke werden gespeichert, Auto-Run nach Hop.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -56,6 +56,44 @@ local MTRN = {
     stopView = nil, stopFreecam = nil, clearAllMovingHighlights = nil,
     LoadingGui = nil,
 }
+
+function MTRN.QueueReload()
+    local q = queue_on_teleport
+        or (typeof(syn) == "table" and syn.queue_on_teleport)
+        or (typeof(fluxus) == "table" and fluxus.queue_on_teleport)
+        or queueonteleport
+    if type(q) ~= "function" then return false end
+    local loader = [=[
+pcall(function()
+    if not (isfile and readfile and loadstring) then return end
+    local names = {
+        "MTRN_Projects_V1.lua",
+        "MTRN.lua",
+        "autoexec/MTRN_Projects_V1.lua",
+        "scripts/MTRN_Projects_V1.lua",
+        "workspace/MTRN_Projects_V1.lua",
+    }
+    for _, n in ipairs(names) do
+        local ok, exists = pcall(isfile, n)
+        if ok and exists then
+            local ok2, src = pcall(readfile, n)
+            if ok2 and type(src) == "string" and #src > 100 then
+                loadstring(src)()
+                return
+            end
+        end
+    end
+end)
+]=]
+    return pcall(q, loader)
+end
+
+pcall(function()
+    MTRN.QueueReload()
+    LocalPlayer.OnTeleport:Connect(function()
+        MTRN.QueueReload()
+    end)
+end)
 
 -- ═══════════════════════════════════════════════════════════
 -- 🎬 LOADING SCREEN
@@ -2213,6 +2251,143 @@ do
     createFeature(es, { Label = "Tracers ESP", SubLabel = "Line from your character to enemies", Toggle = true, OnToggle = function(on) esState.tracers = on end }).Frame.LayoutOrder = 8
     createFeature(es, { Label = "Moving Parts ESP", SubLabel = "Purple chams on everything that moves", Toggle = true, OnToggle = function(on) esState.movingParts = on end }).Frame.LayoutOrder = 9
 
+    local ESP_SAVE = "MTRN_esp.json"
+    local PALETTE = {
+        Color3.fromRGB(255, 70, 70),
+        Color3.fromRGB(255, 140, 40),
+        Color3.fromRGB(245, 210, 60),
+        Color3.fromRGB(80, 220, 110),
+        Color3.fromRGB(60, 180, 255),
+        Color3.fromRGB(170, 90, 255),
+        Color3.fromRGB(255, 90, 180),
+        Color3.fromRGB(255, 255, 255),
+    }
+    local espLook = {
+        chams = PALETTE[1],
+        box = PALETTE[1],
+        name = PALETTE[1],
+        tracer = PALETTE[1],
+        skeleton = PALETTE[1],
+        moving = PALETTE[6],
+        skeletonWidth = 2,
+    }
+
+    local function colToTable(c)
+        return { math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5) }
+    end
+    local function tableToCol(t, fallback)
+        if type(t) ~= "table" then return fallback end
+        return Color3.fromRGB(tonumber(t[1]) or 255, tonumber(t[2]) or 70, tonumber(t[3]) or 70)
+    end
+    local function saveEspLook()
+        if type(writefile) ~= "function" then return false end
+        local ok = pcall(function()
+            local payload = {
+                chams = colToTable(espLook.chams),
+                box = colToTable(espLook.box),
+                name = colToTable(espLook.name),
+                tracer = colToTable(espLook.tracer),
+                skeleton = colToTable(espLook.skeleton),
+                moving = colToTable(espLook.moving),
+                skeletonWidth = espLook.skeletonWidth,
+            }
+            writefile(ESP_SAVE, game:GetService("HttpService"):JSONEncode(payload))
+        end)
+        return ok
+    end
+    local function loadEspLook()
+        if type(readfile) ~= "function" or type(isfile) ~= "function" then return end
+        local okExists, exists = pcall(isfile, ESP_SAVE)
+        if not okExists or not exists then return end
+        local ok, data = pcall(function()
+            return game:GetService("HttpService"):JSONDecode(readfile(ESP_SAVE))
+        end)
+        if not ok or type(data) ~= "table" then return end
+        espLook.chams = tableToCol(data.chams, espLook.chams)
+        espLook.box = tableToCol(data.box, espLook.box)
+        espLook.name = tableToCol(data.name, espLook.name)
+        espLook.tracer = tableToCol(data.tracer, espLook.tracer)
+        espLook.skeleton = tableToCol(data.skeleton, espLook.skeleton)
+        espLook.moving = tableToCol(data.moving, espLook.moving)
+        if type(data.skeletonWidth) == "number" then
+            espLook.skeletonWidth = math.clamp(data.skeletonWidth, 1, 8)
+        end
+    end
+    loadEspLook()
+
+    local function createColorRow(label, key, order)
+        local row = Instance.new("Frame")
+        row.Size = UDim2.new(1, 0, 0, 34)
+        row.BackgroundTransparency = 1
+        row.LayoutOrder = order
+        row.Parent = es
+        local lbl = Instance.new("TextLabel")
+        lbl.BackgroundTransparency = 1
+        lbl.Size = UDim2.new(0.3, 0, 1, 0)
+        lbl.Font = Enum.Font.Gotham
+        lbl.TextSize = 11
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.TextColor3 = COLORS.SubText
+        lbl.Text = label
+        lbl.Parent = row
+        local holder = Instance.new("Frame")
+        holder.BackgroundTransparency = 1
+        holder.Position = UDim2.new(0.3, 0, 0, 4)
+        holder.Size = UDim2.new(0.7, 0, 0, 26)
+        holder.Parent = row
+        local layout = Instance.new("UIListLayout")
+        layout.FillDirection = Enum.FillDirection.Horizontal
+        layout.Padding = UDim.new(0, 4)
+        layout.VerticalAlignment = Enum.VerticalAlignment.Center
+        layout.Parent = holder
+        local buttons = {}
+        local function mark()
+            for _, item in ipairs(buttons) do
+                local on = item.btn.BackgroundColor3 == espLook[key]
+                item.stroke.Transparency = on and 0 or 0.75
+                item.stroke.Thickness = on and 2 or 1
+            end
+        end
+        for _, col in ipairs(PALETTE) do
+            local b = Instance.new("TextButton")
+            b.Size = UDim2.fromOffset(22, 22)
+            b.BackgroundColor3 = col
+            b.Text = ""
+            b.AutoButtonColor = false
+            b.BorderSizePixel = 0
+            b.Parent = holder
+            Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+            local stroke = Instance.new("UIStroke")
+            stroke.Color = Color3.new(1, 1, 1)
+            stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+            stroke.Parent = b
+            table.insert(buttons, { btn = b, stroke = stroke })
+            b.MouseButton1Click:Connect(function()
+                espLook[key] = col
+                mark()
+                saveEspLook()
+            end)
+        end
+        mark()
+    end
+
+    createColorRow("Chams", "chams", 20)
+    createColorRow("Box", "box", 21)
+    createColorRow("Name", "name", 22)
+    createColorRow("Tracers", "tracer", 23)
+    createColorRow("Skeleton", "skeleton", 24)
+    createColorRow("Moving", "moving", 25)
+    createFeature(es, {
+        Label = "Skeleton Width",
+        SubLabel = "How thick the skeleton lines are",
+        Toggle = false,
+        Slider = { 1, 8, espLook.skeletonWidth },
+        OnSlider = function(v)
+            espLook.skeletonWidth = v
+            saveEspLook()
+        end,
+    }).Frame.LayoutOrder = 26
+
     if game.CoreGui:FindFirstChild("MTRN_ESP") then game.CoreGui.MTRN_ESP:Destroy() end
     local espGui = Instance.new("ScreenGui")
     espGui.Name = "MTRN_ESP"
@@ -2365,7 +2540,10 @@ do
         local head = ch:FindFirstChild("Head")
         if not hrp or not h or not head or h.Health <= 0 then hideAllEsp(d); return end
 
-        local color = getEspColor(plr)
+        local team = isSameTeam(plr)
+        local function dye(c)
+            return team and ESP_COLORS.Team or c
+        end
         local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         local dist = myHrp and math.floor((hrp.Position - myHrp.Position).Magnitude) or 0
 
@@ -2382,7 +2560,7 @@ do
                 if on and os.Z > 0 then origin = Vector2.new(os.X, os.Y) end
             end
             local tp = cam:WorldToViewportPoint(hrp.Position + Vector3.new(0, 2, 0))
-            placeLine(d.tracer, origin, Vector2.new(tp.X, tp.Y), color, 2)
+            placeLine(d.tracer, origin, Vector2.new(tp.X, tp.Y), dye(espLook.tracer), 2)
         else
             d.tracer.Visible = false
         end
@@ -2397,7 +2575,7 @@ do
                 hl.Parent = ch
                 d.highlight = hl
             end
-            d.highlight.FillColor = color
+            d.highlight.FillColor = dye(espLook.chams)
             d.highlight.OutlineColor = Color3.new(1, 1, 1)
             d.highlight.Enabled = true
         elseif d.highlight then
@@ -2421,7 +2599,7 @@ do
         if esState.box then
             d.box.Position = UDim2.fromOffset(px, py)
             d.box.Size = UDim2.fromOffset(w, height)
-            d.stroke.Color = color
+            d.stroke.Color = dye(espLook.box)
             d.box.Visible = true
         else
             d.box.Visible = false
@@ -2430,7 +2608,7 @@ do
         if esState.name then
             d.name.Position = UDim2.fromOffset(top.X - 70, py - 18)
             d.name.Text = plr.Name
-            d.name.TextColor3 = color
+            d.name.TextColor3 = dye(espLook.name)
             d.name.Visible = true
         else
             d.name.Visible = false
@@ -2439,7 +2617,7 @@ do
         if esState.distance then
             d.distance.Position = UDim2.fromOffset(top.X - 70, py + height + 2)
             d.distance.Text = "[" .. dist .. " studs]"
-            d.distance.TextColor3 = color
+            d.distance.TextColor3 = dye(espLook.name)
             d.distance.Visible = true
         else
             d.distance.Visible = false
@@ -2472,7 +2650,7 @@ do
                     local s1, o1 = cam:WorldToViewportPoint(p1.Position)
                     local s2, o2 = cam:WorldToViewportPoint(p2.Position)
                     if o1 and o2 and s1.Z > 0 and s2.Z > 0 then
-                        placeLine(ln, Vector2.new(s1.X, s1.Y), Vector2.new(s2.X, s2.Y), color, 2)
+                        placeLine(ln, Vector2.new(s1.X, s1.Y), Vector2.new(s2.X, s2.Y), dye(espLook.skeleton), espLook.skeletonWidth)
                     else
                         ln.Visible = false
                     end
@@ -2537,8 +2715,8 @@ do
         for _ in pairs(movingState.highlights) do count += 1 end
         if count >= MOVING_MAX_HIGHLIGHTS then return end
         local hl = Instance.new("Highlight")
-        hl.FillColor = MOVING_ESP_COLOR
-        hl.OutlineColor = MOVING_ESP_COLOR
+        hl.FillColor = espLook.moving
+        hl.OutlineColor = espLook.moving
         hl.FillTransparency = 0.5
         hl.OutlineTransparency = 0
         hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
@@ -3779,6 +3957,7 @@ do
     sessionSec.Parent.LayoutOrder = 1
 
     makeActionBtn(sessionSec, "Rejoin Server", COLORS.Accent, function()
+        MTRN.QueueReload()
         MTRN.Notify("Rejoin", "Rejoining current server...", "Info")
         task.wait(0.8)
         game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, game.JobId, LocalPlayer)
@@ -3805,6 +3984,7 @@ do
 
             if mode == "Random" then
                 task.wait(0.5)
+                MTRN.QueueReload()
                 TeleportService:Teleport(game.PlaceId, LocalPlayer)
                 return
             end
@@ -3836,6 +4016,7 @@ do
             if #candidates == 0 then
                 MTRN.Notify("Server Hop", "No " .. mode:lower() .. " server found (using random)", "Warn")
                 task.wait(1)
+                MTRN.QueueReload()
                 TeleportService:Teleport(game.PlaceId, LocalPlayer)
                 return
             end
@@ -3843,6 +4024,7 @@ do
             local chosen = candidates[math.random(1, #candidates)]
             MTRN.Notify("Server Hop", "Joining server (" .. #candidates .. " candidates)", "Info")
             task.wait(0.5)
+            MTRN.QueueReload()
             TeleportService:TeleportToPlaceInstance(game.PlaceId, chosen, LocalPlayer)
         end)
     end, 3)
@@ -3905,6 +4087,7 @@ do
         MTRN.Notify("Join Server", "Joining " .. jid:sub(1, 8) .. "...", "Info")
         task.spawn(function()
             task.wait(0.8)
+            MTRN.QueueReload()
             local ok, err = pcall(function()
                 game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, jid, LocalPlayer)
             end)
@@ -3989,6 +4172,8 @@ do
             if item.Name == "ArmUpTool" then item:Destroy() end
         end
         if char:FindFirstChild("ArmUpTool") then char.ArmUpTool:Destroy() end
+        local animate = char:FindFirstChild("Animate")
+        if animate then animate.Disabled = false end
 
         local tool = Instance.new("Tool")
         tool.Name = "ArmUpTool"
@@ -3998,7 +4183,8 @@ do
         local ARM_BIND = "MTRN_ArmUp"
         local baseC0 = nil
         local posedMotor = nil
-        local pointTrack = nil
+        local elbowMotor = nil
+        local elbowC0 = nil
 
         local function findShoulder(c)
             local upper = c:FindFirstChild("RightUpperArm")
@@ -4019,141 +4205,74 @@ do
             return nil, nil
         end
 
-        local function poseFor(motor, rig)
+        local function poseFor(motor)
             local src = baseC0 or motor.C0
-            if rig == "R6" then
-                -- 90 = horizontal forward, 135 = 45° above horizontal
-                return CFrame.new(src.Position) * CFrame.Angles(math.rad(135), math.rad(90), 0)
+            local elev = math.rad(45)
+            local dir = Vector3.new(0, math.sin(elev), -math.cos(elev))
+            local yAxis = -dir
+            local worldUp = Vector3.yAxis
+            if math.abs(yAxis:Dot(worldUp)) > 0.99 then
+                worldUp = -Vector3.zAxis
             end
-            -- R15 local Z swings the arm out to the side. Local X pitches it forward.
-            -- 90° = straight ahead, 135° = 45° above horizontal.
-            return src * CFrame.Angles(math.rad(135), 0, 0)
+            local xAxis = worldUp:Cross(yAxis).Unit
+            local zAxis = xAxis:Cross(yAxis).Unit
+            local limbRot = CFrame.fromMatrix(Vector3.zero, xAxis, yAxis, zAxis)
+            local c1 = motor.C1
+            local c1rot = c1 - c1.Position
+            return CFrame.new(src.Position) * limbRot * c1rot
         end
 
-        local function pushArmReplication(motor, rel)
-            local x, y, z = rel:ToOrientation()
-            local ang = Vector3.new(x, y, z)
-            pcall(function()
-                if typeof(setscriptable) == "function" then
-                    setscriptable(motor, "ReplicateCurrentAngle6D", true)
-                end
-            end)
-            pcall(function()
-                motor.ReplicateCurrentAngle6D = ang
-            end)
-            pcall(function()
-                if typeof(sethiddenproperty) == "function" then
-                    sethiddenproperty(motor, "ReplicateCurrentAngle6D", ang)
-                end
-            end)
-        end
-
-        local function clearArmReplication(motor)
-            if not motor then return end
-            pcall(function() motor.ReplicateCurrentAngle6D = Vector3.zero end)
-            pcall(function()
-                if typeof(sethiddenproperty) == "function" then
-                    sethiddenproperty(motor, "ReplicateCurrentAngle6D", Vector3.zero)
-                end
-            end)
+        local function findElbow(c)
+            local lower = c:FindFirstChild("RightLowerArm")
+            if not lower then return nil end
+            local m = lower:FindFirstChild("RightElbow")
+            if m and m:IsA("Motor6D") then return m end
+            return nil
         end
 
         local function stopPose()
             pcall(function() RunService:UnbindFromRenderStep(ARM_BIND) end)
-            if pointTrack then
-                pcall(function() pointTrack:Stop(0.1) end)
-                pointTrack = nil
-            end
-        end
-
-        local function playPointFallback(c, rig)
-            local hum = c:FindFirstChildOfClass("Humanoid")
-            if not hum then return end
-            local animator = hum:FindFirstChildOfClass("Animator")
-            if not animator then return end
-            local anim = Instance.new("Animation")
-            anim.AnimationId = (rig == "R6") and "rbxassetid://128853357" or "rbxassetid://12521007694"
-            local ok, track = pcall(function() return animator:LoadAnimation(anim) end)
-            if not ok or not track then return end
-            pointTrack = track
-            track.Priority = Enum.AnimationPriority.Action4
-            track.Looped = true
-            track:Play(0.1, 1, 1)
-            task.delay(0.4, function()
-                if pointTrack == track and track.IsPlaying then
-                    track:AdjustSpeed(0)
-                end
-            end)
         end
 
         tool.Equipped:Connect(function()
             local c = LocalPlayer.Character
             if not c then return end
-            local motor, rig = findShoulder(c)
+            local motor = findShoulder(c)
             if not motor then
                 MTRN.Notify("ArmUpTool", "Right shoulder not found", "Warn")
                 return
             end
             posedMotor = motor
             baseC0 = motor.C0
-            local animateScript = c:FindFirstChild("Animate")
-            tool:SetAttribute("AnimateWasDisabled", animateScript and animateScript.Disabled or false)
-            if animateScript then animateScript.Disabled = true end
-
-            local pose = poseFor(motor, rig)
-            local rel = baseC0:Inverse() * pose
-            local canReplicate = (typeof(sethiddenproperty) == "function") or (typeof(setscriptable) == "function")
+            elbowMotor = findElbow(c)
+            elbowC0 = elbowMotor and elbowMotor.C0 or nil
+            local pose = poseFor(motor)
             stopPose()
-            if not canReplicate then
-                if animateScript then animateScript.Disabled = false end
-                playPointFallback(c, rig)
-            end
             RunService:BindToRenderStep(ARM_BIND, Enum.RenderPriority.Last.Value, function()
                 if not motor.Parent then return end
-                if canReplicate then
-                    local animateNow = c:FindFirstChild("Animate")
-                    if animateNow then animateNow.Disabled = true end
-                    local humNow = c:FindFirstChildOfClass("Humanoid")
-                    local animator = humNow and humNow:FindFirstChildOfClass("Animator")
-                    if animator then
-                        for _, track in ipairs(animator:GetPlayingAnimationTracks()) do
-                            if track ~= pointTrack and track.IsPlaying then track:Stop(0) end
-                        end
-                    end
-                end
                 motor.Transform = CFrame.new()
                 motor.C0 = pose
-                if canReplicate then
-                    pushArmReplication(motor, rel)
+                if elbowMotor and elbowMotor.Parent and elbowC0 then
+                    elbowMotor.Transform = CFrame.new()
+                    elbowMotor.C0 = elbowC0
                 end
             end)
-            tool:SetAttribute("CanReplicate", canReplicate)
         end)
 
         tool.Unequipped:Connect(function()
             stopPose()
             if posedMotor and posedMotor.Parent and baseC0 then
-                clearArmReplication(posedMotor)
                 posedMotor.C0 = baseC0
                 posedMotor.Transform = CFrame.new()
             end
             posedMotor = nil
             baseC0 = nil
-            local c = LocalPlayer.Character
-            if not c then return end
-            local animateScript = c:FindFirstChild("Animate")
-            if animateScript and not tool:GetAttribute("AnimateWasDisabled") then
-                animateScript.Disabled = false
-            end
+            elbowMotor = nil
+            elbowC0 = nil
         end)
 
         tool.Parent = LocalPlayer.Backpack
-        local canReplicate = (typeof(sethiddenproperty) == "function") or (typeof(setscriptable) == "function")
-        if canReplicate then
-            MTRN.Notify("ArmUpTool", "Added · arm 45° forward, other players can see it", "Info")
-        else
-            MTRN.Notify("ArmUpTool", "Added · others see the Point emote (joint replicate unavailable)", "Warn")
-        end
+        MTRN.Notify("ArmUpTool", "Right arm points forward, 45° up", "Info")
     end
 
     makeActionBtn(charSec, "Spawn SitTool", COLORS.Accent, spawnSitTool, 5)
