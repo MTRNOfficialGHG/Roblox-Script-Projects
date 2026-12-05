@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 6: ArmUp wird für andere Spieler replicated (Gelenk-Winkel, lokal bleibt 45°).
+-- Update 7: Chams-Rand in derselben Farbe, Gegnerfarbe bei Team Check, Arm nach vorne.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -2247,7 +2247,12 @@ do
     createFeature(es, { Label = "Distance ESP", Toggle = true, OnToggle = function(on) esState.distance = on end }).Frame.LayoutOrder = 4
     createFeature(es, { Label = "HP Bar ESP", Toggle = true, OnToggle = function(on) esState.hpBar = on end }).Frame.LayoutOrder = 5
     createFeature(es, { Label = "Skeleton ESP", Toggle = true, OnToggle = function(on) esState.skeleton = on end }).Frame.LayoutOrder = 6
-    createFeature(es, { Label = "Team Check ESP", Toggle = true, OnToggle = function(on) esState.teamCheck = on end }).Frame.LayoutOrder = 7
+    createFeature(es, {
+        Label = "Team Check ESP",
+        SubLabel = "Teammates stay green. Enemies use Enemy Color. Only in games with teams.",
+        Toggle = true,
+        OnToggle = function(on) esState.teamCheck = on end,
+    }).Frame.LayoutOrder = 7
     createFeature(es, { Label = "Tracers ESP", SubLabel = "Line from your character to enemies", Toggle = true, OnToggle = function(on) esState.tracers = on end }).Frame.LayoutOrder = 8
     createFeature(es, { Label = "Moving Parts ESP", SubLabel = "Purple chams on everything that moves", Toggle = true, OnToggle = function(on) esState.movingParts = on end }).Frame.LayoutOrder = 9
 
@@ -2269,6 +2274,7 @@ do
         tracer = PALETTE[1],
         skeleton = PALETTE[1],
         moving = PALETTE[6],
+        enemy = PALETTE[1],
         skeletonWidth = 2,
     }
 
@@ -2289,6 +2295,7 @@ do
                 tracer = colToTable(espLook.tracer),
                 skeleton = colToTable(espLook.skeleton),
                 moving = colToTable(espLook.moving),
+                enemy = colToTable(espLook.enemy),
                 skeletonWidth = espLook.skeletonWidth,
             }
             writefile(ESP_SAVE, game:GetService("HttpService"):JSONEncode(payload))
@@ -2309,31 +2316,46 @@ do
         espLook.tracer = tableToCol(data.tracer, espLook.tracer)
         espLook.skeleton = tableToCol(data.skeleton, espLook.skeleton)
         espLook.moving = tableToCol(data.moving, espLook.moving)
+        espLook.enemy = tableToCol(data.enemy, espLook.enemy)
         if type(data.skeletonWidth) == "number" then
             espLook.skeletonWidth = math.clamp(data.skeletonWidth, 1, 8)
         end
     end
     loadEspLook()
 
-    local function createColorRow(label, key, order)
+    local function createColorRow(label, key, order, sub)
         local row = Instance.new("Frame")
-        row.Size = UDim2.new(1, 0, 0, 34)
+        row.Size = UDim2.new(1, 0, 0, sub and 70 or 34)
         row.BackgroundTransparency = 1
         row.LayoutOrder = order
         row.Parent = es
         local lbl = Instance.new("TextLabel")
         lbl.BackgroundTransparency = 1
-        lbl.Size = UDim2.new(0.3, 0, 1, 0)
+        lbl.Size = UDim2.new(0.34, 0, 0, 16)
         lbl.Font = Enum.Font.Gotham
         lbl.TextSize = 11
         lbl.TextXAlignment = Enum.TextXAlignment.Left
         lbl.TextColor3 = COLORS.SubText
         lbl.Text = label
         lbl.Parent = row
+        if sub then
+            local hint = Instance.new("TextLabel")
+            hint.BackgroundTransparency = 1
+            hint.Position = UDim2.new(0, 0, 0, 32)
+            hint.Size = UDim2.new(1, 0, 0, 34)
+            hint.Font = Enum.Font.Gotham
+            hint.TextSize = 9
+            hint.TextWrapped = true
+            hint.TextXAlignment = Enum.TextXAlignment.Left
+            hint.TextYAlignment = Enum.TextYAlignment.Top
+            hint.TextColor3 = COLORS.SubText
+            hint.Text = sub
+            hint.Parent = row
+        end
         local holder = Instance.new("Frame")
         holder.BackgroundTransparency = 1
-        holder.Position = UDim2.new(0.3, 0, 0, 4)
-        holder.Size = UDim2.new(0.7, 0, 0, 26)
+        holder.Position = UDim2.new(0.34, 0, 0, 4)
+        holder.Size = UDim2.new(0.66, 0, 0, 26)
         holder.Parent = row
         local layout = Instance.new("UIListLayout")
         layout.FillDirection = Enum.FillDirection.Horizontal
@@ -2377,6 +2399,7 @@ do
     createColorRow("Tracers", "tracer", 23)
     createColorRow("Skeleton", "skeleton", 24)
     createColorRow("Moving", "moving", 25)
+    createColorRow("Enemy Color", "enemy", 27, "Only while Team Check is on, and only in games with teams. Sets enemy chams, boxes, names, tracers and skeletons. Teammates stay green.")
     createFeature(es, {
         Label = "Skeleton Width",
         SubLabel = "How thick the skeleton lines are",
@@ -2542,7 +2565,9 @@ do
 
         local team = isSameTeam(plr)
         local function dye(c)
-            return team and ESP_COLORS.Team or c
+            if not esState.teamCheck then return c end
+            if team then return ESP_COLORS.Team end
+            return espLook.enemy
         end
         local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
         local dist = myHrp and math.floor((hrp.Position - myHrp.Position).Magnitude) or 0
@@ -2575,8 +2600,9 @@ do
                 hl.Parent = ch
                 d.highlight = hl
             end
-            d.highlight.FillColor = dye(espLook.chams)
-            d.highlight.OutlineColor = Color3.new(1, 1, 1)
+            local chamCol = dye(espLook.chams)
+            d.highlight.FillColor = chamCol
+            d.highlight.OutlineColor = chamCol
             d.highlight.Enabled = true
         elseif d.highlight then
             d.highlight.Enabled = false
@@ -4208,7 +4234,7 @@ do
         local function poseFor(motor)
             local src = baseC0 or motor.C0
             local elev = math.rad(45)
-            local dir = Vector3.new(0, math.sin(elev), -math.cos(elev))
+            local dir = Vector3.new(0, math.sin(elev), math.cos(elev))
             local yAxis = -dir
             local worldUp = Vector3.yAxis
             if math.abs(yAxis:Dot(worldUp)) > 0.99 then
