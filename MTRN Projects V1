@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 9: Minimap + große Map (Taste) und sichtbare Waypoints.
+-- Update 10: Echte Draufsicht ohne Dach, ESP-Farben, Namen, Markierungen, Waypoint-Editor, manuelles Speichern.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -2323,6 +2323,8 @@ do
         end
     end
     loadEspLook()
+    MTRN.EspLook = espLook
+    MTRN.EspState = esState
 
     local function createColorRow(label, key, order, sub)
         local row = Instance.new("Frame")
@@ -4382,6 +4384,9 @@ do
         size = 150,
         waypoints = {},
         nextId = 1,
+        showNames = false,
+        autoSave = true,
+        marks = {},
     }
     local mapBigToggle = nil
     local WP_COLORS = {
@@ -4400,19 +4405,28 @@ do
     local function mapSaveName()
         return "MTRN_map_" .. tostring(game.PlaceId) .. ".json"
     end
-    local function saveMap()
-        if type(writefile) ~= "function" then return end
+    local function saveMap(force)
+        if not force and not mapState.autoSave then return false end
+        if type(writefile) ~= "function" then return false end
         local list = {}
         for _, w in ipairs(mapState.waypoints) do
             table.insert(list, { name = w.name, x = w.pos.X, y = w.pos.Y, z = w.pos.Z, c = w.colorIndex })
         end
-        pcall(function()
+        local marks = {}
+        for id, m in pairs(mapState.marks) do
+            table.insert(marks, { id = id, rainbow = m.rainbow and true or false, r = m.r, g = m.g, b = m.b })
+        end
+        local ok = pcall(function()
             writefile(mapSaveName(), game:GetService("HttpService"):JSONEncode({
                 zoom = mapState.zoom,
                 size = mapState.size,
+                showNames = mapState.showNames,
+                autoSave = mapState.autoSave,
                 waypoints = list,
+                marks = marks,
             }))
         end)
+        return ok
     end
     local function loadMapData()
         if type(readfile) ~= "function" or type(isfile) ~= "function" then return end
@@ -4424,8 +4438,17 @@ do
         if not ok or type(data) ~= "table" then return end
         if type(data.zoom) == "number" then mapState.zoom = math.clamp(data.zoom, 40, 800) end
         if type(data.size) == "number" then mapState.size = math.clamp(data.size, 110, 280) end
+        if type(data.showNames) == "boolean" then mapState.showNames = data.showNames end
+        if type(data.autoSave) == "boolean" then mapState.autoSave = data.autoSave end
         if type(data.waypoints) == "table" then
             mapState.pending = data.waypoints
+        end
+        if type(data.marks) == "table" then
+            for _, m in ipairs(data.marks) do
+                if m.id then
+                    mapState.marks[tostring(m.id)] = { rainbow = m.rainbow and true or false, r = m.r or 255, g = m.g or 70, b = m.b or 70 }
+                end
+            end
         end
     end
     loadMapData()
@@ -4480,6 +4503,7 @@ do
     miniCanvas.BackgroundColor3 = Color3.fromRGB(22, 28, 40)
     miniCanvas.BorderSizePixel = 0
     miniCanvas.ClipsDescendants = true
+    miniCanvas.Active = true
     miniCanvas.Parent = mini
     Instance.new("UICorner", miniCanvas).CornerRadius = UDim.new(0, 8)
     local miniArrow = Instance.new("TextLabel")
@@ -4492,6 +4516,24 @@ do
     miniArrow.TextColor3 = Color3.fromRGB(120, 200, 255)
     miniArrow.ZIndex = 5
     miniArrow.Parent = miniCanvas
+
+    local worldView = Instance.new("ViewportFrame")
+    worldView.Name = "WorldView"
+    worldView.Size = UDim2.fromScale(1, 1)
+    worldView.BackgroundColor3 = Color3.fromRGB(28, 34, 46)
+    worldView.BackgroundTransparency = 0
+    worldView.BorderSizePixel = 0
+    worldView.Ambient = Color3.fromRGB(170, 175, 185)
+    worldView.LightColor = Color3.fromRGB(255, 255, 255)
+    worldView.ZIndex = 1
+    worldView.Parent = miniCanvas
+    local worldModel = Instance.new("WorldModel")
+    worldModel.Parent = worldView
+    local viewCam = Instance.new("Camera")
+    viewCam.FieldOfView = 50
+    viewCam.Parent = worldView
+    worldView.CurrentCamera = viewCam
+    local worldStamp = 0
 
     local bigBackdrop = Instance.new("Frame")
     bigBackdrop.Name = "BigMap"
@@ -4520,7 +4562,7 @@ do
     bigTitle.TextSize = 13
     bigTitle.TextXAlignment = Enum.TextXAlignment.Left
     bigTitle.TextColor3 = COLORS.Text
-    bigTitle.Text = "MAP  ·  north up  ·  tap to drop a waypoint"
+    bigTitle.Text = "MAP  ·  tap map = waypoint  ·  tap a player = mark"
     bigTitle.ZIndex = 22
     bigTitle.Parent = bigCard
 
@@ -4577,13 +4619,21 @@ do
     local miniPool, bigPool = {}, {}
     local function ensurePool(holder, pool, n)
         while #pool < n do
-            local d = Instance.new("Frame")
+            local d = Instance.new("TextButton")
             d.AnchorPoint = Vector2.new(0.5, 0.5)
             d.BorderSizePixel = 0
+            d.Text = ""
+            d.AutoButtonColor = false
             d.ZIndex = 24
             d.Visible = false
             d.Parent = holder
             Instance.new("UICorner", d).CornerRadius = UDim.new(1, 0)
+            d.MouseButton1Click:Connect(function()
+                if not d.Active then return end
+                if d:GetAttribute("Kind") == "player" and MTRN.CycleMapMark then
+                    MTRN.CycleMapMark(d:GetAttribute("UserId"))
+                end
+            end)
             local tag = Instance.new("TextLabel")
             tag.Name = "Tag"
             tag.BackgroundTransparency = 1
@@ -4633,7 +4683,64 @@ do
         return px, py, edge
     end
 
-    local function paint(holder, pool, arrow, sizePx, zoom, radar, showNames)
+    local MARK_CYCLE = {
+        { r = 255, g = 70, b = 70 },
+        { r = 255, g = 140, b = 40 },
+        { r = 245, g = 210, b = 60 },
+        { r = 80, g = 220, b = 110 },
+        { r = 60, g = 180, b = 255 },
+        { r = 170, g = 90, b = 255 },
+        { r = 255, g = 90, b = 180 },
+        { r = 255, g = 255, b = 255 },
+        { rainbow = true, r = 255, g = 255, b = 255 },
+    }
+
+    local function markColor(mark)
+        if not mark then return nil end
+        if mark.rainbow then
+            return Color3.fromHSV((tick() * 0.35) % 1, 0.9, 1)
+        end
+        return Color3.fromRGB(mark.r or 255, mark.g or 70, mark.b or 70)
+    end
+
+    local function playerColor(plr)
+        local marked = markColor(mapState.marks[tostring(plr.UserId)])
+        if marked then return marked end
+        local look = MTRN.EspLook
+        local st = MTRN.EspState
+        if look and st and st.teamCheck and LocalPlayer.Team and plr.Team == LocalPlayer.Team then
+            return Color3.fromRGB(90, 220, 110)
+        end
+        if look and st and st.teamCheck then
+            return look.enemy
+        end
+        if look then return look.chams end
+        return Color3.fromRGB(255, 80, 80)
+    end
+
+    local function cycleMark(userId)
+        local key = tostring(userId)
+        local cur = mapState.marks[key]
+        if not cur then
+            mapState.marks[key] = { r = MARK_CYCLE[1].r, g = MARK_CYCLE[1].g, b = MARK_CYCLE[1].b }
+        else
+            local idx = 0
+            for i, m in ipairs(MARK_CYCLE) do
+                if cur.rainbow and m.rainbow then idx = i break end
+                if not cur.rainbow and not m.rainbow and cur.r == m.r and cur.g == m.g and cur.b == m.b then idx = i break end
+            end
+            local nxt = MARK_CYCLE[idx + 1]
+            if not nxt then
+                mapState.marks[key] = nil
+            else
+                mapState.marks[key] = { rainbow = nxt.rainbow, r = nxt.r, g = nxt.g, b = nxt.b }
+            end
+        end
+        saveMap()
+    end
+    MTRN.CycleMapMark = cycleMark
+
+    local function paint(holder, pool, arrow, sizePx, zoom, radar, showPlayerNames, clickable)
         local hrp = getHRP()
         local cam = workspace.CurrentCamera
         if not hrp or not cam then return end
@@ -4644,33 +4751,60 @@ do
                 local root = ch and ch:FindFirstChild("HumanoidRootPart")
                 local hum = ch and ch:FindFirstChildOfClass("Humanoid")
                 if root and hum and hum.Health > 0 then
-                    local col = Color3.fromRGB(255, 80, 80)
-                    if LocalPlayer.Team and plr.Team and plr.Team == LocalPlayer.Team then
-                        col = Color3.fromRGB(80, 220, 110)
+                    local marked = mapState.marks[tostring(plr.UserId)] ~= nil
+                    table.insert(marks, {
+                        pos = root.Position,
+                        color = playerColor(plr),
+                        size = marked and 10 or 7,
+                        text = plr.DisplayName ~= "" and plr.DisplayName or plr.Name,
+                        kind = "player",
+                        userId = plr.UserId,
+                    })
+                    local hl = ch:FindFirstChild("MTRN_Mark")
+                    if marked then
+                        if not hl then
+                            hl = Instance.new("Highlight")
+                            hl.Name = "MTRN_Mark"
+                            hl.FillTransparency = 0.4
+                            hl.OutlineTransparency = 0
+                            hl.Parent = ch
+                        end
+                        local c = playerColor(plr)
+                        hl.FillColor = c
+                        hl.OutlineColor = c
+                    elseif hl then
+                        hl:Destroy()
                     end
-                    table.insert(marks, { pos = root.Position, color = col, size = 7 })
                 end
             end
         end
-        for _, w in ipairs(mapState.waypoints) do
-            table.insert(marks, { pos = w.pos, color = w.color, size = 9, text = w.name })
+        for i, w in ipairs(mapState.waypoints) do
+            table.insert(marks, { pos = w.pos, color = w.color, size = 9, text = w.name, kind = "wp", wp = i })
         end
         ensurePool(holder, pool, #marks)
         for i, m in ipairs(marks) do
             local px, py, edge = project(hrp.Position, m.pos, sizePx, zoom, radar)
             local d = pool[i]
             d.Visible = true
+            d.Active = clickable and true or false
             d.Position = UDim2.fromOffset(px, py)
             d.Size = UDim2.fromOffset(edge and 5 or m.size, edge and 5 or m.size)
             d.BackgroundColor3 = m.color
+            d:SetAttribute("Kind", m.kind)
+            d:SetAttribute("UserId", m.userId or 0)
+            d:SetAttribute("Wp", m.wp or 0)
             local tag = d:FindFirstChild("Tag")
             if tag then
-                tag.Visible = showNames and m.text ~= nil and not edge
+                local show = false
+                if m.kind == "player" then show = showPlayerNames and not edge
+                elseif m.kind == "wp" then show = (not radar or showPlayerNames) and not edge end
+                tag.Visible = show
                 tag.Text = m.text or ""
+                tag.TextColor3 = m.color
             end
         end
-        local ax, ay = sizePx * 0.5, sizePx * 0.5
-        arrow.Position = UDim2.fromOffset(ax, ay)
+        arrow.Position = UDim2.fromOffset(sizePx * 0.5, sizePx * 0.5)
+        arrow.ZIndex = 30
         if radar then
             arrow.Rotation = 0
         else
@@ -4732,18 +4866,166 @@ do
         bb.StudsOffset = Vector3.new(0, 10, 0)
         bb.AlwaysOnTop = true
         bb.Parent = part
-        local lbl = Instance.new("TextLabel")
+        local lbl = Instance.new("TextButton")
         lbl.BackgroundTransparency = 0.25
         lbl.BackgroundColor3 = Color3.fromRGB(12, 16, 24)
         lbl.Size = UDim2.fromScale(1, 1)
         lbl.Font = Enum.Font.GothamBold
         lbl.TextSize = 12
         lbl.TextColor3 = w.color
+        lbl.AutoButtonColor = false
         lbl.Parent = bb
         Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 6)
+        lbl.MouseButton1Click:Connect(function()
+            if MTRN.OpenWaypointEditor then MTRN.OpenWaypointEditor(w) end
+        end)
         w.part = part
         w.distLabel = lbl
         refreshWaypointLabel(w)
+    end
+
+    local wpEditor = Instance.new("Frame")
+    wpEditor.AnchorPoint = Vector2.new(0.5, 0.5)
+    wpEditor.Position = UDim2.fromScale(0.5, 0.5)
+    wpEditor.Size = UDim2.fromOffset(260, 132)
+    wpEditor.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
+    wpEditor.BorderSizePixel = 0
+    wpEditor.Visible = false
+    wpEditor.ZIndex = 40
+    wpEditor.Parent = ScreenGui
+    Instance.new("UICorner", wpEditor).CornerRadius = UDim.new(0, 10)
+    local wpEditTitle = Instance.new("TextLabel")
+    wpEditTitle.BackgroundTransparency = 1
+    wpEditTitle.Size = UDim2.new(1, -16, 0, 18)
+    wpEditTitle.Position = UDim2.fromOffset(8, 6)
+    wpEditTitle.Font = Enum.Font.GothamBold
+    wpEditTitle.TextSize = 12
+    wpEditTitle.TextXAlignment = Enum.TextXAlignment.Left
+    wpEditTitle.TextColor3 = COLORS.Text
+    wpEditTitle.Text = "Edit waypoint"
+    wpEditTitle.ZIndex = 41
+    wpEditTitle.Parent = wpEditor
+    local wpNameBox = Instance.new("TextBox")
+    wpNameBox.Size = UDim2.new(1, -16, 0, 26)
+    wpNameBox.Position = UDim2.fromOffset(8, 28)
+    wpNameBox.BackgroundColor3 = COLORS.Row
+    wpNameBox.TextColor3 = COLORS.Text
+    wpNameBox.PlaceholderText = "Name"
+    wpNameBox.Font = Enum.Font.Gotham
+    wpNameBox.TextSize = 13
+    wpNameBox.ClearTextOnFocus = false
+    wpNameBox.ZIndex = 41
+    wpNameBox.Parent = wpEditor
+    Instance.new("UICorner", wpNameBox).CornerRadius = UDim.new(0, 6)
+    local colorRow = Instance.new("Frame")
+    colorRow.BackgroundTransparency = 1
+    colorRow.Position = UDim2.fromOffset(8, 62)
+    colorRow.Size = UDim2.new(1, -16, 0, 24)
+    colorRow.ZIndex = 41
+    colorRow.Parent = wpEditor
+    local colorLayout = Instance.new("UIListLayout")
+    colorLayout.FillDirection = Enum.FillDirection.Horizontal
+    colorLayout.Padding = UDim.new(0, 4)
+    colorLayout.Parent = colorRow
+    local editingWp = nil
+    for i, col in ipairs(WP_COLORS) do
+        local b = Instance.new("TextButton")
+        b.Size = UDim2.fromOffset(22, 22)
+        b.BackgroundColor3 = col
+        b.Text = ""
+        b.AutoButtonColor = false
+        b.ZIndex = 42
+        b.Parent = colorRow
+        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+        b.MouseButton1Click:Connect(function()
+            if not editingWp then return end
+            editingWp.colorIndex = i
+            editingWp.color = col
+            if editingWp.part then editingWp.part.Color = col end
+            if editingWp.distLabel then editingWp.distLabel.TextColor3 = col end
+            saveMap()
+        end)
+    end
+    local wpDone = Instance.new("TextButton")
+    wpDone.Size = UDim2.new(1, -16, 0, 24)
+    wpDone.Position = UDim2.fromOffset(8, 96)
+    wpDone.BackgroundColor3 = COLORS.Accent
+    wpDone.Text = "Done"
+    wpDone.Font = Enum.Font.GothamBold
+    wpDone.TextSize = 12
+    wpDone.TextColor3 = Color3.new(1, 1, 1)
+    wpDone.AutoButtonColor = false
+    wpDone.ZIndex = 41
+    wpDone.Parent = wpEditor
+    Instance.new("UICorner", wpDone).CornerRadius = UDim.new(0, 6)
+    wpDone.MouseButton1Click:Connect(function()
+        if editingWp then
+            local name = wpNameBox.Text
+            if name ~= "" then editingWp.name = name end
+            if editingWp.part then editingWp.part.Name = editingWp.name end
+            refreshWaypointLabel(editingWp)
+            saveMap()
+        end
+        editingWp = nil
+        wpEditor.Visible = false
+    end)
+    MTRN.OpenWaypointEditor = function(w)
+        editingWp = w
+        wpNameBox.Text = w.name
+        wpEditor.Visible = true
+    end
+
+    local function aimWorldCam(hrp, radar, zoom)
+        local height = math.max(zoom * 0.9, 30)
+        local eye = Vector3.new(hrp.Position.X, hrp.Position.Y + height, hrp.Position.Z)
+        local up
+        if radar then
+            local look = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.LookVector or Vector3.new(0, 0, -1)
+            up = Vector3.new(look.X, 0, look.Z)
+            if up.Magnitude < 0.05 then up = Vector3.new(0, 0, -1) else up = up.Unit end
+        else
+            up = Vector3.new(0, 0, -1)
+        end
+        viewCam.CFrame = CFrame.lookAt(eye, Vector3.new(hrp.Position.X, hrp.Position.Y, hrp.Position.Z), up)
+        viewCam.FieldOfView = math.clamp(math.deg(2 * math.atan(zoom / height)), 15, 110)
+    end
+
+    local function rebuildWorld(hrp, zoom)
+        worldModel:ClearAllChildren()
+        local half = math.clamp(zoom, 40, 500)
+        local ok, parts = pcall(function()
+            return workspace:GetPartBoundsInBox(CFrame.new(hrp.Position), Vector3.new(half * 2, 120, half * 2))
+        end)
+        if not ok or type(parts) ~= "table" then return end
+        local ceil = hrp.Position.Y + 6
+        local kept = {}
+        for _, part in ipairs(parts) do
+            if part:IsA("BasePart") and part.Transparency < 0.95 and not part:IsDescendantOf(mapFolder) then
+                local model = part:FindFirstAncestorOfClass("Model")
+                local bot = part.Position.Y - part.Size.Y * 0.5
+                if bot <= ceil and not (model and model:FindFirstChildOfClass("Humanoid")) then
+                    table.insert(kept, part)
+                end
+            end
+        end
+        table.sort(kept, function(a, b)
+            return (a.Position - hrp.Position).Magnitude < (b.Position - hrp.Position).Magnitude
+        end)
+        local limit = math.min(#kept, 200)
+        for i = 1, limit do
+            local src = kept[i]
+            local okC, clone = pcall(function() return src:Clone() end)
+            if okC and clone then
+                for _, d in ipairs(clone:GetChildren()) do
+                    if not (d:IsA("Decal") or d:IsA("Texture") or d:IsA("SpecialMesh") or d:IsA("BlockMesh") or d:IsA("CylinderMesh")) then
+                        d:Destroy()
+                    end
+                end
+                clone.Anchored = true
+                clone.CanCollide = false
+                clone.Parent = worldModel
+            end
+        end
     end
 
     local function addWaypoint(pos, name, colorIndex)
@@ -4782,13 +5064,29 @@ do
     end
 
     local function renderMaps()
-        if mapState.enabled and mini.Visible then
-            local s = miniCanvas.AbsoluteSize.X
-            if s > 8 then paint(miniCanvas, miniPool, miniArrow, s, mapState.zoom, true, false) end
+        local hrp = getHRP()
+        local showMini = mapState.enabled and mini.Visible
+        local showBig = mapState.bigOpen
+        if hrp and (showMini or showBig) then
+            if showBig then
+                worldView.Parent = bigCanvas
+            else
+                worldView.Parent = miniCanvas
+            end
+            local zoom = showBig and mapState.zoom * 1.6 or mapState.zoom
+            aimWorldCam(hrp, not showBig, zoom)
+            if tick() - worldStamp > 0.45 then
+                worldStamp = tick()
+                rebuildWorld(hrp, zoom)
+            end
         end
-        if mapState.bigOpen then
+        if showMini then
+            local s = miniCanvas.AbsoluteSize.X
+            if s > 8 then paint(miniCanvas, miniPool, miniArrow, s, mapState.zoom, true, mapState.showNames, false) end
+        end
+        if showBig then
             local s = layoutBig()
-            paint(bigCanvas, bigPool, bigArrow, s, mapState.zoom * 1.6, false, true)
+            paint(bigCanvas, bigPool, bigArrow, s, mapState.zoom * 1.6, false, mapState.showNames, true)
         end
         for _, w in ipairs(mapState.waypoints) do
             refreshWaypointLabel(w)
@@ -4830,6 +5128,20 @@ do
     end)
     miniOpen.MouseButton1Click:Connect(function()
         if mapBigToggle then mapBigToggle.Set(not mapState.bigOpen) end
+    end)
+    local miniTap = nil
+    miniCanvas.InputBegan:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        miniTap = input.Position
+    end)
+    miniCanvas.InputEnded:Connect(function(input)
+        if not miniTap then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local moved = (input.Position - miniTap).Magnitude
+        miniTap = nil
+        if moved < 14 and mapBigToggle then
+            mapBigToggle.Set(true)
+        end
     end)
     dropBtn.MouseButton1Click:Connect(function()
         local hrp = getHRP()
@@ -4905,7 +5217,7 @@ do
 
     createFeature(posSec, {
         Label = "Minimap",
-        SubLabel = "Small radar. Drag it. You stay in the center",
+        SubLabel = "Small top-down view. Tap it to open the big map",
         Toggle = true,
         ToggleDefault = false,
         OnToggle = function(on) MTRN.SetMinimap(on) end,
@@ -4937,6 +5249,48 @@ do
     })
     bigFeat.Frame.LayoutOrder = 7
     mapBigToggle = bigFeat.Toggle
+
+    createFeature(posSec, {
+        Label = "Player Names",
+        SubLabel = "Show names on the minimap and the big map",
+        Toggle = true,
+        ToggleDefault = mapState.showNames,
+        OnToggle = function(on)
+            mapState.showNames = on
+            saveMap()
+        end,
+    }).Frame.LayoutOrder = 8
+
+    createFeature(posSec, {
+        Label = "Auto Save Map",
+        SubLabel = "Off = only the Save button writes waypoints and marks",
+        Toggle = true,
+        ToggleDefault = mapState.autoSave,
+        OnToggle = function(on)
+            mapState.autoSave = on
+            if on then saveMap(true) end
+        end,
+    }).Frame.LayoutOrder = 9
+
+    local saveMapBtn = Instance.new("TextButton")
+    saveMapBtn.Size = UDim2.new(1, 0, 0, 26)
+    saveMapBtn.BackgroundColor3 = COLORS.Accent
+    saveMapBtn.BorderSizePixel = 0
+    saveMapBtn.Text = "Save Waypoints"
+    saveMapBtn.Font = Enum.Font.GothamBold
+    saveMapBtn.TextSize = 12
+    saveMapBtn.TextColor3 = Color3.new(1, 1, 1)
+    saveMapBtn.AutoButtonColor = false
+    saveMapBtn.LayoutOrder = 10
+    saveMapBtn.Parent = posSec
+    Instance.new("UICorner", saveMapBtn).CornerRadius = UDim.new(0, 6)
+    saveMapBtn.MouseButton1Click:Connect(function()
+        if saveMap(true) then
+            MTRN.Notify("Map", "Waypoints and marks saved for this game", "Info")
+        else
+            MTRN.Notify("Map", "This executor cannot save files", "Warn")
+        end
+    end)
 
     -- PLAYER DETECTION
     local detectSec = createCollapsibleSection(utScroll, "Player Detection", false)
