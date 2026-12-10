@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 10: Echte Draufsicht ohne Dach, ESP-Farben, Namen, Markierungen, Waypoint-Editor, manuelles Speichern.
+-- Update 11: Map-Zoom per Mausrad und Pinch, Kompass N/E/S/W, keine Spieler-Markierung.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -4473,31 +4473,13 @@ do
     local miniTitle = Instance.new("TextLabel")
     miniTitle.BackgroundTransparency = 1
     miniTitle.Position = UDim2.new(0, 8, 0, 2)
-    miniTitle.Size = UDim2.new(1, -70, 0, 18)
+    miniTitle.Size = UDim2.new(1, -12, 0, 18)
     miniTitle.Font = Enum.Font.GothamBold
     miniTitle.TextSize = 11
     miniTitle.TextXAlignment = Enum.TextXAlignment.Left
     miniTitle.TextColor3 = COLORS.Text
     miniTitle.Text = "MAP"
     miniTitle.Parent = mini
-
-    local function miniBtn(text, x)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.fromOffset(18, 16)
-        b.Position = UDim2.new(1, x, 0, 3)
-        b.BackgroundColor3 = COLORS.Row
-        b.Text = text
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 12
-        b.TextColor3 = COLORS.Text
-        b.AutoButtonColor = false
-        b.Parent = mini
-        Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
-        return b
-    end
-    local miniMinus = miniBtn("−", -58)
-    local miniPlus = miniBtn("+", -36)
-    local miniOpen = miniBtn("▣", -14)
 
     local miniCanvas = Instance.new("Frame")
     miniCanvas.BackgroundColor3 = Color3.fromRGB(22, 28, 40)
@@ -4562,7 +4544,7 @@ do
     bigTitle.TextSize = 13
     bigTitle.TextXAlignment = Enum.TextXAlignment.Left
     bigTitle.TextColor3 = COLORS.Text
-    bigTitle.Text = "MAP  ·  tap map = waypoint  ·  tap a player = mark"
+    bigTitle.Text = "MAP  ·  north up  ·  scroll or pinch to zoom"
     bigTitle.ZIndex = 22
     bigTitle.Parent = bigCard
 
@@ -4585,16 +4567,32 @@ do
     bigArrow.TextColor3 = Color3.fromRGB(120, 200, 255)
     bigArrow.ZIndex = 26
     bigArrow.Parent = bigCanvas
-    local northLabel = Instance.new("TextLabel")
-    northLabel.BackgroundTransparency = 1
-    northLabel.Position = UDim2.new(0.5, -8, 0, 2)
-    northLabel.Size = UDim2.fromOffset(16, 14)
-    northLabel.Font = Enum.Font.GothamBold
-    northLabel.TextSize = 11
-    northLabel.Text = "N"
-    northLabel.TextColor3 = COLORS.SubText
-    northLabel.ZIndex = 26
-    northLabel.Parent = bigCanvas
+
+    local COMPASS = {
+        { t = "N", dir = Vector3.new(0, 0, -1), color = Color3.fromRGB(255, 90, 90) },
+        { t = "E", dir = Vector3.new(1, 0, 0), color = Color3.fromRGB(210, 216, 230) },
+        { t = "S", dir = Vector3.new(0, 0, 1), color = Color3.fromRGB(210, 216, 230) },
+        { t = "W", dir = Vector3.new(-1, 0, 0), color = Color3.fromRGB(210, 216, 230) },
+    }
+    local function makeCompass(parent)
+        local labels = {}
+        for _, c in ipairs(COMPASS) do
+            local l = Instance.new("TextLabel")
+            l.BackgroundTransparency = 1
+            l.AnchorPoint = Vector2.new(0.5, 0.5)
+            l.Size = UDim2.fromOffset(16, 14)
+            l.Font = Enum.Font.GothamBold
+            l.TextSize = 11
+            l.Text = c.t
+            l.TextColor3 = c.color
+            l.ZIndex = 28
+            l.Parent = parent
+            table.insert(labels, l)
+        end
+        return labels
+    end
+    local miniCompass = makeCompass(miniCanvas)
+    local bigCompass = makeCompass(bigCanvas)
 
     local function mapAction(text, xScale, color)
         local b = Instance.new("TextButton")
@@ -4683,29 +4681,7 @@ do
         return px, py, edge
     end
 
-    local MARK_CYCLE = {
-        { r = 255, g = 70, b = 70 },
-        { r = 255, g = 140, b = 40 },
-        { r = 245, g = 210, b = 60 },
-        { r = 80, g = 220, b = 110 },
-        { r = 60, g = 180, b = 255 },
-        { r = 170, g = 90, b = 255 },
-        { r = 255, g = 90, b = 180 },
-        { r = 255, g = 255, b = 255 },
-        { rainbow = true, r = 255, g = 255, b = 255 },
-    }
-
-    local function markColor(mark)
-        if not mark then return nil end
-        if mark.rainbow then
-            return Color3.fromHSV((tick() * 0.35) % 1, 0.9, 1)
-        end
-        return Color3.fromRGB(mark.r or 255, mark.g or 70, mark.b or 70)
-    end
-
     local function playerColor(plr)
-        local marked = markColor(mapState.marks[tostring(plr.UserId)])
-        if marked then return marked end
         local look = MTRN.EspLook
         local st = MTRN.EspState
         if look and st and st.teamCheck and LocalPlayer.Team and plr.Team == LocalPlayer.Team then
@@ -4718,27 +4694,12 @@ do
         return Color3.fromRGB(255, 80, 80)
     end
 
-    local function cycleMark(userId)
-        local key = tostring(userId)
-        local cur = mapState.marks[key]
-        if not cur then
-            mapState.marks[key] = { r = MARK_CYCLE[1].r, g = MARK_CYCLE[1].g, b = MARK_CYCLE[1].b }
-        else
-            local idx = 0
-            for i, m in ipairs(MARK_CYCLE) do
-                if cur.rainbow and m.rainbow then idx = i break end
-                if not cur.rainbow and not m.rainbow and cur.r == m.r and cur.g == m.g and cur.b == m.b then idx = i break end
-            end
-            local nxt = MARK_CYCLE[idx + 1]
-            if not nxt then
-                mapState.marks[key] = nil
-            else
-                mapState.marks[key] = { rainbow = nxt.rainbow, r = nxt.r, g = nxt.g, b = nxt.b }
-            end
+    local function placeCompass(labels, origin, sizePx, zoom, radar)
+        for i, c in ipairs(COMPASS) do
+            local px, py = project(origin, origin + c.dir * zoom * 4, sizePx, zoom, radar)
+            labels[i].Position = UDim2.fromOffset(px, py)
         end
-        saveMap()
     end
-    MTRN.CycleMapMark = cycleMark
 
     local function paint(holder, pool, arrow, sizePx, zoom, radar, showPlayerNames, clickable)
         local hrp = getHRP()
@@ -4751,30 +4712,13 @@ do
                 local root = ch and ch:FindFirstChild("HumanoidRootPart")
                 local hum = ch and ch:FindFirstChildOfClass("Humanoid")
                 if root and hum and hum.Health > 0 then
-                    local marked = mapState.marks[tostring(plr.UserId)] ~= nil
                     table.insert(marks, {
                         pos = root.Position,
                         color = playerColor(plr),
-                        size = marked and 10 or 7,
+                        size = 7,
                         text = plr.DisplayName ~= "" and plr.DisplayName or plr.Name,
                         kind = "player",
-                        userId = plr.UserId,
                     })
-                    local hl = ch:FindFirstChild("MTRN_Mark")
-                    if marked then
-                        if not hl then
-                            hl = Instance.new("Highlight")
-                            hl.Name = "MTRN_Mark"
-                            hl.FillTransparency = 0.4
-                            hl.OutlineTransparency = 0
-                            hl.Parent = ch
-                        end
-                        local c = playerColor(plr)
-                        hl.FillColor = c
-                        hl.OutlineColor = c
-                    elseif hl then
-                        hl:Destroy()
-                    end
                 end
             end
         end
@@ -4811,6 +4755,8 @@ do
             local look = cam.CFrame.LookVector
             arrow.Rotation = math.deg(math.atan2(look.X, -look.Z))
         end
+        local compass = holder == miniCanvas and miniCompass or bigCompass
+        placeCompass(compass, hrp.Position, sizePx, zoom, radar)
     end
 
     local function applyMiniSize()
@@ -4992,39 +4938,64 @@ do
 
     local function rebuildWorld(hrp, zoom)
         worldModel:ClearAllChildren()
-        local half = math.clamp(zoom, 40, 500)
+        local half = math.clamp(zoom, 40, 1400)
         local ok, parts = pcall(function()
-            return workspace:GetPartBoundsInBox(CFrame.new(hrp.Position), Vector3.new(half * 2, 120, half * 2))
+            return workspace:GetPartBoundsInBox(CFrame.new(hrp.Position), Vector3.new(half * 2, 160, half * 2))
         end)
         if not ok or type(parts) ~= "table" then return end
         local ceil = hrp.Position.Y + 6
-        local kept = {}
+        local grid = 10
+        local cell = (half * 2) / grid
+        local buckets = {}
+        local floors = {}
         for _, part in ipairs(parts) do
             if part:IsA("BasePart") and part.Transparency < 0.95 and not part:IsDescendantOf(mapFolder) then
                 local model = part:FindFirstAncestorOfClass("Model")
                 local bot = part.Position.Y - part.Size.Y * 0.5
                 if bot <= ceil and not (model and model:FindFirstChildOfClass("Humanoid")) then
-                    table.insert(kept, part)
+                    if part.Size.X >= 18 or part.Size.Z >= 18 then
+                        table.insert(floors, part)
+                    else
+                        local gx = math.clamp(math.floor((part.Position.X - (hrp.Position.X - half)) / cell), 0, grid - 1)
+                        local gz = math.clamp(math.floor((part.Position.Z - (hrp.Position.Z - half)) / cell), 0, grid - 1)
+                        local key = gx + gz * grid
+                        local bucket = buckets[key]
+                        if not bucket then
+                            bucket = {}
+                            buckets[key] = bucket
+                        end
+                        if #bucket < 4 then
+                            table.insert(bucket, part)
+                        end
+                    end
                 end
             end
         end
-        table.sort(kept, function(a, b)
-            return (a.Position - hrp.Position).Magnitude < (b.Position - hrp.Position).Magnitude
-        end)
-        local limit = math.min(#kept, 200)
-        for i = 1, limit do
-            local src = kept[i]
+        local function take(src)
             local okC, clone = pcall(function() return src:Clone() end)
-            if okC and clone then
-                for _, d in ipairs(clone:GetChildren()) do
-                    if not (d:IsA("Decal") or d:IsA("Texture") or d:IsA("SpecialMesh") or d:IsA("BlockMesh") or d:IsA("CylinderMesh")) then
-                        d:Destroy()
-                    end
+            if not okC or not clone then return end
+            for _, d in ipairs(clone:GetChildren()) do
+                if not (d:IsA("Decal") or d:IsA("Texture") or d:IsA("SpecialMesh") or d:IsA("BlockMesh") or d:IsA("CylinderMesh")) then
+                    d:Destroy()
                 end
-                clone.Anchored = true
-                clone.CanCollide = false
-                clone.Parent = worldModel
             end
+            clone.Anchored = true
+            clone.CanCollide = false
+            clone.Parent = worldModel
+        end
+        local n = 0
+        for _, part in ipairs(floors) do
+            if n >= 360 then break end
+            take(part)
+            n += 1
+        end
+        for _, bucket in pairs(buckets) do
+            for _, part in ipairs(bucket) do
+                if n >= 360 then break end
+                take(part)
+                n += 1
+            end
+            if n >= 360 then break end
         end
     end
 
@@ -5075,8 +5046,9 @@ do
             end
             local zoom = showBig and mapState.zoom * 1.6 or mapState.zoom
             aimWorldCam(hrp, not showBig, zoom)
-            if tick() - worldStamp > 0.45 then
+            if tick() - worldStamp > 0.35 or mapState.zoomDirty then
                 worldStamp = tick()
+                mapState.zoomDirty = false
                 rebuildWorld(hrp, zoom)
             end
         end
@@ -5086,7 +5058,7 @@ do
         end
         if showBig then
             local s = layoutBig()
-            paint(bigCanvas, bigPool, bigArrow, s, mapState.zoom * 1.6, false, mapState.showNames, true)
+            paint(bigCanvas, bigPool, bigArrow, s, mapState.zoom * 1.6, false, mapState.showNames, false)
         end
         for _, w in ipairs(mapState.waypoints) do
             refreshWaypointLabel(w)
@@ -5103,7 +5075,8 @@ do
         if on then layoutBig() end
     end
     MTRN.SetMapZoom = function(v)
-        mapState.zoom = math.clamp(v, 40, 800)
+        mapState.zoom = math.clamp(v, 40, 1400)
+        mapState.zoomDirty = true
         saveMap()
     end
     MTRN.SetMapSize = function(v)
@@ -5120,15 +5093,88 @@ do
         if mapFolder then mapFolder:Destroy() end
     end
 
-    miniMinus.MouseButton1Click:Connect(function()
-        MTRN.SetMapSize(mapState.size - 20)
+    local mapZoomSlider = nil
+    local zoomTouchAt = 0
+    local function nudgeZoom(mult)
+        local nextZoom = math.clamp(mapState.zoom * mult, 40, 1400)
+        if math.abs(nextZoom - mapState.zoom) < 0.5 then return end
+        mapState.zoom = nextZoom
+        mapState.zoomDirty = true
+        zoomTouchAt = tick()
+        if mapZoomSlider then
+            mapState.zoomLock = true
+            mapZoomSlider.Set(nextZoom)
+            mapState.zoomLock = false
+        end
+    end
+    local function pointInside(gui, x, y)
+        if not gui or not gui.Visible then return false end
+        local inset = game:GetService("GuiService"):GetGuiInset()
+        local px, py = x - inset.X, y - inset.Y
+        local abs, sz = gui.AbsolutePosition, gui.AbsoluteSize
+        return px >= abs.X and px <= abs.X + sz.X and py >= abs.Y and py <= abs.Y + sz.Y
+    end
+    local function overAnyMap(x, y)
+        if mapState.bigOpen and pointInside(bigCanvas, x, y) then return true end
+        if mapState.enabled and mini.Visible and pointInside(mini, x, y) then return true end
+        return false
+    end
+
+    UserInputService.InputChanged:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseWheel then return end
+        local mouse = UserInputService:GetMouseLocation()
+        if not overAnyMap(mouse.X, mouse.Y) then return end
+        if input.Position.Z > 0 then
+            nudgeZoom(0.86)
+        else
+            nudgeZoom(1.16)
+        end
     end)
-    miniPlus.MouseButton1Click:Connect(function()
-        MTRN.SetMapSize(mapState.size + 20)
+
+    local touches = {}
+    local pinchDist = nil
+    UserInputService.TouchStarted:Connect(function(input)
+        touches[input] = input.Position
     end)
-    miniOpen.MouseButton1Click:Connect(function()
-        if mapBigToggle then mapBigToggle.Set(not mapState.bigOpen) end
+    UserInputService.TouchEnded:Connect(function(input)
+        touches[input] = nil
+        local n = 0
+        for _ in pairs(touches) do n += 1 end
+        if n < 2 then
+            pinchDist = nil
+            if mapState.pinching then
+                mapState.pinchUntil = tick() + 0.35
+            end
+            mapState.pinching = false
+        end
     end)
+    UserInputService.TouchMoved:Connect(function(input)
+        if touches[input] then touches[input] = input.Position end
+        local pts = {}
+        for _, p in pairs(touches) do
+            table.insert(pts, p)
+        end
+        if #pts < 2 then
+            pinchDist = nil
+            return
+        end
+        if not overAnyMap(pts[1].X, pts[1].Y) and not overAnyMap(pts[2].X, pts[2].Y) then
+            pinchDist = nil
+            return
+        end
+        local d = (pts[1] - pts[2]).Magnitude
+        mapState.pinching = true
+        if pinchDist and pinchDist > 8 then
+            local ratio = d / pinchDist
+            if ratio > 1.02 then
+                nudgeZoom(1 / ratio)
+            elseif ratio < 0.98 then
+                nudgeZoom(1 / ratio)
+            end
+        end
+        pinchDist = d
+    end)
+
     local miniTap = nil
     miniCanvas.InputBegan:Connect(function(input)
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
@@ -5139,7 +5185,7 @@ do
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
         local moved = (input.Position - miniTap).Magnitude
         miniTap = nil
-        if moved < 14 and mapBigToggle then
+        if moved < 14 and not mapState.pinching and tick() > (mapState.pinchUntil or 0) and mapBigToggle then
             mapBigToggle.Set(true)
         end
     end)
@@ -5178,6 +5224,10 @@ do
         mapAcc += dt
         if mapAcc < 0.05 then return end
         mapAcc = 0
+        if zoomTouchAt > 0 and tick() - zoomTouchAt > 0.45 then
+            zoomTouchAt = 0
+            saveMap()
+        end
         renderMaps()
     end)
 
@@ -5231,13 +5281,18 @@ do
         OnSlider = function(v) MTRN.SetMapSize(v) end,
     }).Frame.LayoutOrder = 5
 
-    createFeature(posSec, {
+    local zoomFeat = createFeature(posSec, {
         Label = "Map Zoom",
-        SubLabel = "Studs from the center to the edge",
+        SubLabel = "Scroll wheel or pinch. Smaller number = closer",
         Toggle = false,
-        Slider = { 40, 800, mapState.zoom },
-        OnSlider = function(v) MTRN.SetMapZoom(v) end,
-    }).Frame.LayoutOrder = 6
+        Slider = { 40, 1400, mapState.zoom },
+        OnSlider = function(v)
+            if mapState.zoomLock then return end
+            MTRN.SetMapZoom(v)
+        end,
+    })
+    zoomFeat.Frame.LayoutOrder = 6
+    mapZoomSlider = zoomFeat.Slider
 
     local bigFeat = createFeature(posSec, {
         Label = "Big Map",
