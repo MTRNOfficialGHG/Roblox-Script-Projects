@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 12: Map wird einmal gebacken und bleibt, Wegpunkte sind eckig und heißen auf der großen Map.
+-- Update 13: Waypoint-Namen auf der großen Map, kein Zufalls-Punkt, weicher Zoom, Karte ziehen.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -4387,6 +4387,9 @@ do
         showNames = false,
         autoSave = true,
         marks = {},
+        panX = 0,
+        panZ = 0,
+        zoomTarget = 180,
     }
     local mapBigToggle = nil
     local WP_COLORS = {
@@ -4436,7 +4439,10 @@ do
             return game:GetService("HttpService"):JSONDecode(readfile(mapSaveName()))
         end)
         if not ok or type(data) ~= "table" then return end
-        if type(data.zoom) == "number" then mapState.zoom = math.clamp(data.zoom, 40, 800) end
+        if type(data.zoom) == "number" then
+            mapState.zoom = math.clamp(data.zoom, 40, 1400)
+            mapState.zoomTarget = mapState.zoom
+        end
         if type(data.size) == "number" then mapState.size = math.clamp(data.size, 110, 280) end
         if type(data.showNames) == "boolean" then mapState.showNames = data.showNames end
         if type(data.autoSave) == "boolean" then mapState.autoSave = data.autoSave end
@@ -4544,7 +4550,7 @@ do
     bigTitle.TextSize = 13
     bigTitle.TextXAlignment = Enum.TextXAlignment.Left
     bigTitle.TextColor3 = COLORS.Text
-    bigTitle.Text = "MAP  ·  north up  ·  scroll or pinch to zoom"
+    bigTitle.Text = "Drag to look around. Tap a waypoint name to edit"
     bigTitle.ZIndex = 22
     bigTitle.Parent = bigCard
 
@@ -4627,23 +4633,30 @@ do
             d.Parent = holder
             Instance.new("UICorner", d).Name = "Shape"
             d.MouseButton1Click:Connect(function()
-                if not d.Active then return end
-                if d:GetAttribute("Kind") == "player" and MTRN.CycleMapMark then
-                    MTRN.CycleMapMark(d:GetAttribute("UserId"))
-                end
+                if mapState.dragMoved then return end
+                if d:GetAttribute("Kind") ~= "wp" then return end
+                local w = mapState.waypoints[d:GetAttribute("Wp")]
+                if w and MTRN.OpenWaypointEditor then MTRN.OpenWaypointEditor(w) end
             end)
-            local tag = Instance.new("TextLabel")
+            local tag = Instance.new("TextButton")
             tag.Name = "Tag"
             tag.BackgroundTransparency = 1
             tag.AnchorPoint = Vector2.new(0.5, 1)
             tag.Position = UDim2.new(0.5, 0, 0, -1)
-            tag.Size = UDim2.fromOffset(70, 12)
+            tag.Size = UDim2.fromOffset(96, 16)
             tag.Font = Enum.Font.GothamBold
-            tag.TextSize = 9
+            tag.TextSize = 11
             tag.TextStrokeTransparency = 0.35
             tag.TextColor3 = Color3.new(1, 1, 1)
-            tag.ZIndex = 25
+            tag.Text = ""
+            tag.AutoButtonColor = false
+            tag.ZIndex = 26
             tag.Parent = d
+            tag.MouseButton1Click:Connect(function()
+                if mapState.dragMoved then return end
+                local w = mapState.waypoints[d:GetAttribute("Wp")]
+                if w and MTRN.OpenWaypointEditor then MTRN.OpenWaypointEditor(w) end
+            end)
             table.insert(pool, d)
         end
         for i = n + 1, #pool do
@@ -4705,6 +4718,10 @@ do
         local hrp = getHRP()
         local cam = workspace.CurrentCamera
         if not hrp or not cam then return end
+        local origin = hrp.Position
+        if not radar then
+            origin = origin + Vector3.new(mapState.panX or 0, 0, mapState.panZ or 0)
+        end
         local marks = {}
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= LocalPlayer then
@@ -4727,10 +4744,10 @@ do
         end
         ensurePool(holder, pool, #marks)
         for i, m in ipairs(marks) do
-            local px, py, edge = project(hrp.Position, m.pos, sizePx, zoom, radar)
+            local px, py, edge = project(origin, m.pos, sizePx, zoom, radar)
             local d = pool[i]
             d.Visible = true
-            d.Active = clickable and true or false
+            d.Active = (not radar and m.kind == "wp")
             d.Position = UDim2.fromOffset(px, py)
             d.Size = UDim2.fromOffset(edge and 5 or m.size, edge and 5 or m.size)
             d.BackgroundColor3 = m.color
@@ -4754,9 +4771,11 @@ do
                 tag.Visible = show
                 tag.Text = m.text or ""
                 tag.TextColor3 = m.color
+                tag.Active = show
             end
         end
-        arrow.Position = UDim2.fromOffset(sizePx * 0.5, sizePx * 0.5)
+        local ax, ay = project(origin, hrp.Position, sizePx, zoom, radar)
+        arrow.Position = UDim2.fromOffset(ax, ay)
         arrow.ZIndex = 30
         if radar then
             arrow.Rotation = 0
@@ -4765,7 +4784,7 @@ do
             arrow.Rotation = math.deg(math.atan2(look.X, -look.Z))
         end
         local compass = holder == miniCanvas and miniCompass or bigCompass
-        placeCompass(compass, hrp.Position, sizePx, zoom, radar)
+        placeCompass(compass, origin, sizePx, zoom, radar)
     end
 
     local function applyMiniSize()
@@ -4846,7 +4865,7 @@ do
     wpEditor.BackgroundColor3 = Color3.fromRGB(16, 20, 28)
     wpEditor.BorderSizePixel = 0
     wpEditor.Visible = false
-    wpEditor.ZIndex = 40
+    wpEditor.ZIndex = 60
     wpEditor.Parent = ScreenGui
     Instance.new("UICorner", wpEditor).CornerRadius = UDim.new(0, 10)
     local wpEditTitle = Instance.new("TextLabel")
@@ -4930,9 +4949,9 @@ do
         wpEditor.Visible = true
     end
 
-    local function aimWorldCam(hrp, radar, zoom)
+    local function aimWorldCam(focus, radar, zoom)
         local height = math.max(zoom * 0.9, 30)
-        local eye = Vector3.new(hrp.Position.X, hrp.Position.Y + height, hrp.Position.Z)
+        local eye = Vector3.new(focus.X, focus.Y + height, focus.Z)
         local up
         if radar then
             local look = workspace.CurrentCamera and workspace.CurrentCamera.CFrame.LookVector or Vector3.new(0, 0, -1)
@@ -4941,7 +4960,7 @@ do
         else
             up = Vector3.new(0, 0, -1)
         end
-        viewCam.CFrame = CFrame.lookAt(eye, Vector3.new(hrp.Position.X, hrp.Position.Y, hrp.Position.Z), up)
+        viewCam.CFrame = CFrame.lookAt(eye, Vector3.new(focus.X, focus.Y, focus.Z), up)
         viewCam.FieldOfView = math.clamp(math.deg(2 * math.atan(zoom / height)), 15, 110)
     end
 
@@ -5074,8 +5093,12 @@ do
             else
                 worldView.Parent = miniCanvas
             end
+            local focus = hrp.Position
+            if showBig then
+                focus = focus + Vector3.new(mapState.panX or 0, 0, mapState.panZ or 0)
+            end
             local zoom = mapState.zoom * 1.7
-            aimWorldCam(hrp, not showBig, showBig and mapState.zoom * 1.6 or mapState.zoom)
+            aimWorldCam(focus, not showBig, showBig and mapState.zoom * 1.6 or mapState.zoom)
             if chunkChanged(hrp, zoom) then
                 rebuildWorld(hrp, zoom)
             end
@@ -5099,13 +5122,16 @@ do
     end
     MTRN.SetBigMap = function(on)
         mapState.bigOpen = on
+        mapState.panX = 0
+        mapState.panZ = 0
+        mapState.dragMoved = false
         bigBackdrop.Visible = on
         if on then layoutBig() end
     end
     MTRN.SetMapZoom = function(v)
-        mapState.zoom = math.clamp(v, 40, 1400)
+        mapState.zoomTarget = math.clamp(v, 40, 1400)
         mapState.zoomTouch = tick()
-        saveMap()
+        mapState.zoomSaved = false
     end
     MTRN.SetMapSize = function(v)
         mapState.size = math.clamp(math.floor(v + 0.5), 110, 280)
@@ -5124,17 +5150,13 @@ do
     local mapZoomSlider = nil
     local zoomTouchAt = 0
     local function nudgeZoom(mult)
-        local nextZoom = math.clamp(mapState.zoom * mult, 40, 1400)
-        if math.abs(nextZoom - mapState.zoom) < 0.5 then return end
-        mapState.zoom = nextZoom
-        mapState.zoomDirty = true
+        local base = mapState.zoomTarget or mapState.zoom
+        local nextZoom = math.clamp(base * mult, 40, 1400)
+        if math.abs(nextZoom - base) < 0.2 then return end
+        mapState.zoomTarget = nextZoom
         mapState.zoomTouch = tick()
+        mapState.zoomSaved = false
         zoomTouchAt = tick()
-        if mapZoomSlider then
-            mapState.zoomLock = true
-            mapZoomSlider.Set(nextZoom)
-            mapState.zoomLock = false
-        end
     end
     local function pointInside(gui, x, y)
         if not gui or not gui.Visible then return false end
@@ -5154,9 +5176,9 @@ do
         local mouse = UserInputService:GetMouseLocation()
         if not overAnyMap(mouse.X, mouse.Y) then return end
         if input.Position.Z > 0 then
-            nudgeZoom(0.86)
+            nudgeZoom(0.94)
         else
-            nudgeZoom(1.16)
+            nudgeZoom(1.06)
         end
     end)
 
@@ -5204,6 +5226,36 @@ do
         pinchDist = d
     end)
 
+    local mapDrag = nil
+    local function beginMapDrag(input)
+        if not mapState.bigOpen then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        mapDrag = { pos = input.Position, panX = mapState.panX or 0, panZ = mapState.panZ or 0 }
+        mapState.dragMoved = false
+    end
+    bigCanvas.InputBegan:Connect(beginMapDrag)
+    UserInputService.InputChanged:Connect(function(input)
+        if not mapDrag or not mapState.bigOpen then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        if mapState.pinching then return end
+        local nTouch = 0
+        for _ in pairs(touches) do nTouch += 1 end
+        if input.UserInputType == Enum.UserInputType.Touch and nTouch >= 2 then return end
+        local delta = input.Position - mapDrag.pos
+        if delta.Magnitude > 6 then mapState.dragMoved = true end
+        local s = bigCanvas.AbsoluteSize.X
+        local scale = (s * 0.5) / math.max(mapState.zoom * 1.6, 1)
+        mapState.panX = mapDrag.panX - delta.X / scale
+        mapState.panZ = mapDrag.panZ - delta.Y / scale
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        mapDrag = nil
+        task.delay(0.15, function()
+            mapState.dragMoved = false
+        end)
+    end)
+
     local miniTap = nil
     miniCanvas.InputBegan:Connect(function(input)
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
@@ -5228,36 +5280,36 @@ do
     closeMapBtn.MouseButton1Click:Connect(function()
         if mapBigToggle then mapBigToggle.Set(false) end
     end)
-    bigCanvas.MouseButton1Click:Connect(function()
-        local hrp = getHRP()
-        if not hrp then return end
-        local mouse = UserInputService:GetMouseLocation()
-        local abs = bigCanvas.AbsolutePosition
-        local size = bigCanvas.AbsoluteSize
-        local inset = game:GetService("GuiService"):GetGuiInset()
-        local lx = mouse.X - abs.X - inset.X
-        local ly = mouse.Y - abs.Y - inset.Y
-        local s = size.X
-        local scale = (s * 0.5) / math.max(mapState.zoom * 1.6, 1)
-        local x = (lx - s * 0.5) / scale
-        local y = -((ly - s * 0.5) / scale)
-        local worldX = hrp.Position.X + x
-        local worldZ = hrp.Position.Z - y
-        local gy = groundAt(worldX, worldZ, hrp.Position.Y)
-        addWaypoint(Vector3.new(worldX, gy, worldZ))
-    end)
 
     local mapAcc = 0
     RunService.Heartbeat:Connect(function(dt)
+        local target = mapState.zoomTarget or mapState.zoom
+        local diff = target - mapState.zoom
+        if math.abs(diff) > 0.35 then
+            mapState.zoom = mapState.zoom + diff * (1 - math.exp(-9 * dt))
+        else
+            mapState.zoom = target
+            if mapZoomSlider and math.abs((mapZoomSlider.Get() or target) - target) > 1 then
+                mapState.zoomLock = true
+                mapZoomSlider.Set(target)
+                mapState.zoomLock = false
+            end
+        end
         if not mapState.enabled and not mapState.bigOpen and #mapState.waypoints == 0 then return end
-        mapAcc += dt
-        if mapAcc < 0.05 then return end
-        mapAcc = 0
-        if zoomTouchAt > 0 and tick() - zoomTouchAt > 0.45 then
-            zoomTouchAt = 0
+        if mapState.zoomTouch and not mapState.zoomSaved and tick() - mapState.zoomTouch > 0.5 then
+            mapState.zoomSaved = true
             saveMap()
         end
-        renderMaps()
+        if mapState.enabled or mapState.bigOpen then
+            renderMaps()
+        else
+            mapAcc += dt
+            if mapAcc < 0.2 then return end
+            mapAcc = 0
+            for _, w in ipairs(mapState.waypoints) do
+                refreshWaypointLabel(w)
+            end
+        end
     end)
 
     -- POSITION & PLATFORM
