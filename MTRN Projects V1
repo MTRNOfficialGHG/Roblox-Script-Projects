@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 13: Waypoint-Namen auf der großen Map, kein Zufalls-Punkt, weicher Zoom, Karte ziehen.
+-- Update 14: Map füllt die Umgebung einmal, unter Dach näher ran, Pfeil rot mit schwarzer Kante.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -4497,12 +4497,14 @@ do
     local miniArrow = Instance.new("TextLabel")
     miniArrow.AnchorPoint = Vector2.new(0.5, 0.5)
     miniArrow.BackgroundTransparency = 1
-    miniArrow.Size = UDim2.fromOffset(16, 16)
+    miniArrow.Size = UDim2.fromOffset(28, 28)
     miniArrow.Font = Enum.Font.GothamBold
-    miniArrow.TextSize = 14
+    miniArrow.TextSize = 22
     miniArrow.Text = "▲"
-    miniArrow.TextColor3 = Color3.fromRGB(120, 200, 255)
-    miniArrow.ZIndex = 5
+    miniArrow.TextColor3 = Color3.fromRGB(230, 35, 35)
+    miniArrow.TextStrokeColor3 = Color3.new(0, 0, 0)
+    miniArrow.TextStrokeTransparency = 0
+    miniArrow.ZIndex = 40
     miniArrow.Parent = miniCanvas
 
     local worldView = Instance.new("ViewportFrame")
@@ -4566,12 +4568,14 @@ do
     local bigArrow = Instance.new("TextLabel")
     bigArrow.AnchorPoint = Vector2.new(0.5, 0.5)
     bigArrow.BackgroundTransparency = 1
-    bigArrow.Size = UDim2.fromOffset(18, 18)
+    bigArrow.Size = UDim2.fromOffset(36, 36)
     bigArrow.Font = Enum.Font.GothamBold
-    bigArrow.TextSize = 16
+    bigArrow.TextSize = 28
     bigArrow.Text = "▲"
-    bigArrow.TextColor3 = Color3.fromRGB(120, 200, 255)
-    bigArrow.ZIndex = 26
+    bigArrow.TextColor3 = Color3.fromRGB(230, 35, 35)
+    bigArrow.TextStrokeColor3 = Color3.new(0, 0, 0)
+    bigArrow.TextStrokeTransparency = 0
+    bigArrow.ZIndex = 40
     bigArrow.Parent = bigCanvas
 
     local COMPASS = {
@@ -4949,8 +4953,8 @@ do
         wpEditor.Visible = true
     end
 
-    local function aimWorldCam(focus, radar, zoom)
-        local height = math.max(zoom * 0.9, 30)
+    local function aimWorldCam(focus, radar, zoom, ceilingGap)
+        local height = ceilingGap and math.max(ceilingGap - 0.6, 3.5) or math.max(zoom * 0.9, 30)
         local eye = Vector3.new(focus.X, focus.Y + height, focus.Z)
         local up
         if radar then
@@ -4964,44 +4968,57 @@ do
         viewCam.FieldOfView = math.clamp(math.deg(2 * math.atan(zoom / height)), 15, 110)
     end
 
+    local function ceilingGap(hrp)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        local ignore = { mapFolder }
+        if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
+        params.FilterDescendantsInstances = ignore
+        local hit = workspace:Raycast(hrp.Position + Vector3.new(0, 1.5, 0), Vector3.new(0, 50, 0), params)
+        if hit and hit.Distance < 26 then
+            return hit.Distance
+        end
+        return nil
+    end
+
     local baked = { center = nil, zoom = 0, busy = false }
 
-    local function rebuildWorld(hrp, zoom)
+    local function rebuildWorld(pos, zoom)
         if baked.busy then return end
         baked.busy = true
-        baked.center = hrp.Position
+        baked.center = pos
         baked.zoom = zoom
         task.spawn(function()
             local half = math.clamp(zoom, 40, 1400)
             local ok, parts = pcall(function()
-                return workspace:GetPartBoundsInBox(CFrame.new(hrp.Position), Vector3.new(half * 2, 160, half * 2))
+                return workspace:GetPartBoundsInBox(CFrame.new(pos), Vector3.new(half * 2, 500, half * 2))
             end)
             if not ok or type(parts) ~= "table" then
                 baked.busy = false
                 return
             end
-            local ceil = hrp.Position.Y + 6
-            local grid = 10
+            local ceil = pos.Y + 7
+            local grid = 14
             local cell = (half * 2) / grid
             local buckets = {}
             local floors = {}
             for _, part in ipairs(parts) do
-                if part:IsA("BasePart") and part.Transparency < 0.95 and not part:IsDescendantOf(mapFolder) then
+                if part:IsA("BasePart") and part.Transparency < 0.98 and not part:IsDescendantOf(mapFolder) then
                     local model = part:FindFirstAncestorOfClass("Model")
                     local bot = part.Position.Y - part.Size.Y * 0.5
                     if bot <= ceil and not (model and model:FindFirstChildOfClass("Humanoid")) then
-                        if part.Size.X >= 18 or part.Size.Z >= 18 then
+                        if part.Size.X >= 8 or part.Size.Z >= 8 or part.Size.Y >= 8 then
                             table.insert(floors, part)
                         else
-                            local gx = math.clamp(math.floor((part.Position.X - (hrp.Position.X - half)) / cell), 0, grid - 1)
-                            local gz = math.clamp(math.floor((part.Position.Z - (hrp.Position.Z - half)) / cell), 0, grid - 1)
+                            local gx = math.clamp(math.floor((part.Position.X - (pos.X - half)) / cell), 0, grid - 1)
+                            local gz = math.clamp(math.floor((part.Position.Z - (pos.Z - half)) / cell), 0, grid - 1)
                             local key = gx + gz * grid
                             local bucket = buckets[key]
                             if not bucket then
                                 bucket = {}
                                 buckets[key] = bucket
                             end
-                            if #bucket < 3 then
+                            if #bucket < 8 then
                                 table.insert(bucket, part)
                             end
                         end
@@ -5011,7 +5028,7 @@ do
             worldModel:ClearAllChildren()
             local n = 0
             local function take(src)
-                if n >= 280 or not src.Parent then return end
+                if n >= 1400 or not src.Parent then return end
                 local okC, clone = pcall(function() return src:Clone() end)
                 if not okC or not clone then return end
                 for _, d in ipairs(clone:GetChildren()) do
@@ -5023,7 +5040,7 @@ do
                 clone.CanCollide = false
                 clone.Parent = worldModel
                 n += 1
-                if n % 20 == 0 then task.wait() end
+                if n % 25 == 0 then task.wait() end
             end
             for _, part in ipairs(floors) do
                 take(part)
@@ -5037,10 +5054,10 @@ do
         end)
     end
 
-    local function chunkChanged(hrp, zoom)
+    local function chunkChanged(pos, zoom)
         if baked.busy then return false end
         if not baked.center then return true end
-        local moved = (Vector3.new(hrp.Position.X - baked.center.X, 0, hrp.Position.Z - baked.center.Z)).Magnitude
+        local moved = (Vector3.new(pos.X - baked.center.X, 0, pos.Z - baked.center.Z)).Magnitude
         if moved > math.max(90, baked.zoom * 0.42) then return true end
         if math.abs(zoom - baked.zoom) > math.max(40, baked.zoom * 0.22) and (tick() - (mapState.zoomTouch or 0)) > 0.6 then
             return true
@@ -5097,19 +5114,33 @@ do
             if showBig then
                 focus = focus + Vector3.new(mapState.panX or 0, 0, mapState.panZ or 0)
             end
+            local gap = ceilingGap(hrp)
+            local miniZoom = mapState.zoom
+            local bigZoom = mapState.zoom * 1.6
+            if gap then
+                local tight = math.clamp(gap * 2.8, 16, 58)
+                miniZoom = math.min(miniZoom, tight)
+                bigZoom = math.min(bigZoom, tight)
+            end
             local zoom = mapState.zoom * 1.7
-            aimWorldCam(focus, not showBig, showBig and mapState.zoom * 1.6 or mapState.zoom)
-            if chunkChanged(hrp, zoom) then
-                rebuildWorld(hrp, zoom)
+            aimWorldCam(focus, not showBig, showBig and bigZoom or miniZoom, gap)
+            if chunkChanged(focus, zoom) then
+                rebuildWorld(focus, zoom)
             end
         end
-        if showMini then
+        if hrp and showMini then
             local s = miniCanvas.AbsoluteSize.X
-            if s > 8 then paint(miniCanvas, miniPool, miniArrow, s, mapState.zoom, true, mapState.showNames, false) end
+            local gap = ceilingGap(hrp)
+            local miniZoom = mapState.zoom
+            if gap then miniZoom = math.min(miniZoom, math.clamp(gap * 2.8, 16, 58)) end
+            if s > 8 then paint(miniCanvas, miniPool, miniArrow, s, miniZoom, true, mapState.showNames, false) end
         end
-        if showBig then
+        if hrp and showBig then
             local s = layoutBig()
-            paint(bigCanvas, bigPool, bigArrow, s, mapState.zoom * 1.6, false, mapState.showNames, false)
+            local gap = ceilingGap(hrp)
+            local bigZoom = mapState.zoom * 1.6
+            if gap then bigZoom = math.min(bigZoom, math.clamp(gap * 2.8, 16, 58)) end
+            paint(bigCanvas, bigPool, bigArrow, s, bigZoom, false, mapState.showNames, false)
         end
         for _, w in ipairs(mapState.waypoints) do
             refreshWaypointLabel(w)
