@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 14: Map füllt die Umgebung einmal, unter Dach näher ran, Pfeil rot mit schwarzer Kante.
+-- Update 15: Misc-Configs (Toggles, Regler, Keybinds, UI-Positionen) und volles Map-Rendern.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -524,8 +524,8 @@ MTRN.pages = pages
 MTRN.tabButtons = tabButtons
 MTRN.selectTab = selectTab
 
-local TAB_LIST = { "Info", "Player", "ESP", "Combat", "Fling", "Visuals", "Utility", "More Scripts" }
-local BUILT_TABS = { Info = true, Player = true, ESP = true, Combat = true, Fling = true, Visuals = true, Utility = true, ["More Scripts"] = true }
+local TAB_LIST = { "Info", "Player", "ESP", "Combat", "Fling", "Visuals", "Utility", "More Scripts", "Misc" }
+local BUILT_TABS = { Info = true, Player = true, ESP = true, Combat = true, Fling = true, Visuals = true, Utility = true, ["More Scripts"] = true, Misc = true }
 
 for i, name in ipairs(TAB_LIST) do
     local btn, accent = createTab(name, i)
@@ -735,7 +735,15 @@ local function createKeybind(parent, defaultKey, callback)
         btn.BackgroundColor3 = COLORS.Row
         capturingField = nil
     end)
-    return { Instance = btn, SetEnabled = function(v) entry.enabled = v end, Get = function() return entry.key end }
+    return { Instance = btn, SetEnabled = function(v) entry.enabled = v end, Get = function() return entry.key end, Set = function(name)
+        if name == nil or name == "None" or name == "" then
+            entry.key = nil
+        else
+            local ok, code = pcall(function() return Enum.KeyCode[name] end)
+            if ok and code then entry.key = code end
+        end
+        btn.Text = entry.key and entry.key.Name or "None"
+    end }
 end
 
 local function createFeature(parent, opts)
@@ -812,6 +820,14 @@ local function createFeature(parent, opts)
             if opts.OnSlider then opts.OnSlider(v) end
         end)
     end
+    MTRN.ConfigItems = MTRN.ConfigItems or {}
+    local id = opts.Label or "Feature"
+    local n = 2
+    while MTRN.ConfigItems[id] do
+        id = (opts.Label or "Feature") .. " (" .. n .. ")"
+        n += 1
+    end
+    MTRN.ConfigItems[id] = { toggle = toggle, slider = slider, keybind = keybind }
     return { Frame = feature, Toggle = toggle, Slider = slider, Keybind = keybind }
 end
 
@@ -844,6 +860,23 @@ local function createCycleFeature(parent, opts)
     btn.Parent = feature
     Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
     btn.MouseButton1Click:Connect(function() opts.OnCycle(btn) end)
+    MTRN.ConfigCycles = MTRN.ConfigCycles or {}
+    local id = opts.Label or "Cycle"
+    local n = 2
+    while MTRN.ConfigCycles[id] do
+        id = (opts.Label or "Cycle") .. " (" .. n .. ")"
+        n += 1
+    end
+    MTRN.ConfigCycles[id] = {
+        Get = function() return btn.Text end,
+        Apply = function(text)
+            local guard = 0
+            while btn.Text ~= text and guard < 16 do
+                opts.OnCycle(btn)
+                guard += 1
+            end
+        end,
+    }
     return { Frame = feature, Button = btn }
 end
 
@@ -1040,6 +1073,9 @@ rewindBtn.Visible = false
 rewindBtn.Active = true
 rewindBtn.ZIndex = 60
 rewindBtn.Parent = ScreenGui
+MTRN.UiWidgets = MTRN.UiWidgets or {}
+MTRN.UiWidgets.Menu = Main
+MTRN.UiWidgets.Rewind = rewindBtn
 Instance.new("UICorner", rewindBtn).CornerRadius = UDim.new(1, 0)
 
 local rewindStroke = Instance.new("UIStroke")
@@ -1387,6 +1423,8 @@ coordsOverlay.Visible = false
 coordsOverlay.Parent = ScreenGui
 Instance.new("UICorner", coordsOverlay).CornerRadius = UDim.new(0, 6)
 makeDraggable(coordsOverlay)
+MTRN.UiWidgets = MTRN.UiWidgets or {}
+MTRN.UiWidgets.Coords = coordsOverlay
 
 local coordsLabel = Instance.new("TextLabel")
 coordsLabel.Size = UDim2.new(1, 0, 1, 0)
@@ -1433,6 +1471,8 @@ floatMiniUI.Visible = false
 floatMiniUI.Parent = ScreenGui
 Instance.new("UICorner", floatMiniUI).CornerRadius = UDim.new(0, 8)
 makeDraggable(floatMiniUI)
+MTRN.UiWidgets = MTRN.UiWidgets or {}
+MTRN.UiWidgets.Float = floatMiniUI
 
 local floatMiniTitle = Instance.new("TextLabel")
 floatMiniTitle.Size = UDim2.new(1, -10, 0, 22)
@@ -2322,7 +2362,6 @@ do
             espLook.skeletonWidth = math.clamp(data.skeletonWidth, 1, 8)
         end
     end
-    loadEspLook()
     MTRN.EspLook = espLook
     MTRN.EspState = esState
 
@@ -2394,6 +2433,8 @@ do
             end)
         end
         mark()
+        MTRN.EspMarks = MTRN.EspMarks or {}
+        MTRN.EspMarks[key] = mark
     end
 
     createColorRow("Chams", "chams", 20)
@@ -4457,7 +4498,6 @@ do
             end
         end
     end
-    loadMapData()
 
     local mini = Instance.new("Frame")
     mini.Name = "Minimap"
@@ -4475,6 +4515,8 @@ do
     miniStroke.Transparency = 0.2
     miniStroke.Parent = mini
     makeDraggable(mini)
+    MTRN.UiWidgets = MTRN.UiWidgets or {}
+    MTRN.UiWidgets.Minimap = mini
 
     local miniTitle = Instance.new("TextLabel")
     miniTitle.BackgroundTransparency = 1
@@ -5058,6 +5100,13 @@ do
         if baked.busy then return false end
         if not baked.center then return true end
         local moved = (Vector3.new(pos.X - baked.center.X, 0, pos.Z - baked.center.Z)).Magnitude
+        if baked.full then
+            if moved > 900 then
+                baked.full = false
+                return true
+            end
+            return false
+        end
         if moved > math.max(90, baked.zoom * 0.42) then return true end
         if math.abs(zoom - baked.zoom) > math.max(40, baked.zoom * 0.22) and (tick() - (mapState.zoomTouch or 0)) > 0.6 then
             return true
@@ -5065,7 +5114,102 @@ do
         return false
     end
 
-    local function addWaypoint(pos, name, colorIndex)
+    local function renderEntireMap()
+        if baked.busy then
+            MTRN.Notify("Map", "Already rendering", "Warn")
+            return
+        end
+        local hrp = getHRP()
+        if not hrp then
+            MTRN.Notify("Map", "No character", "Warn")
+            return
+        end
+        baked.busy = true
+        baked.full = true
+        MTRN.Notify("Map", "Rendering the whole map. This can freeze for a few seconds.", "Warn")
+        task.spawn(function()
+            local pos = hrp.Position
+            local ceil = pos.Y + 12
+            local list = {}
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if d:IsA("BasePart") and d.Transparency < 0.98 and not d:IsDescendantOf(mapFolder) then
+                    local model = d:FindFirstAncestorOfClass("Model")
+                    if not (model and model:FindFirstChildOfClass("Humanoid")) then
+                        local bot = d.Position.Y - d.Size.Y * 0.5
+                        if bot <= ceil then
+                            table.insert(list, d)
+                            if #list >= 2800 then break end
+                        end
+                    end
+                end
+            end
+            worldModel:ClearAllChildren()
+            local n = 0
+            for _, src in ipairs(list) do
+                if not src.Parent then continue end
+                local okC, clone = pcall(function() return src:Clone() end)
+                if okC and clone then
+                    for _, ch in ipairs(clone:GetChildren()) do
+                        if not (ch:IsA("Decal") or ch:IsA("Texture") or ch:IsA("SpecialMesh") or ch:IsA("BlockMesh") or ch:IsA("CylinderMesh")) then
+                            ch:Destroy()
+                        end
+                    end
+                    clone.Anchored = true
+                    clone.CanCollide = false
+                    clone.Parent = worldModel
+                    n += 1
+                    if n % 40 == 0 then task.wait() end
+                end
+            end
+            baked.center = pos
+            baked.zoom = 4000
+            baked.full = true
+            baked.busy = false
+            MTRN.Notify("Map", "Map rendered (" .. n .. " parts)", "Info")
+        end)
+    end
+    MTRN.RenderEntireMap = renderEntireMap
+
+    MTRN.CaptureMap = function()
+        local list = {}
+        for _, w in ipairs(mapState.waypoints) do
+            table.insert(list, { name = w.name, x = w.pos.X, y = w.pos.Y, z = w.pos.Z, c = w.colorIndex })
+        end
+        return {
+            zoom = mapState.zoomTarget or mapState.zoom,
+            size = mapState.size,
+            showNames = mapState.showNames,
+            autoSave = mapState.autoSave,
+            waypoints = list,
+        }
+    end
+    local addWaypoint
+    MTRN.ApplyMap = function(data)
+        if type(data) ~= "table" then return end
+        if type(data.zoom) == "number" then
+            mapState.zoom = math.clamp(data.zoom, 40, 1400)
+            mapState.zoomTarget = mapState.zoom
+        end
+        if type(data.size) == "number" then
+            mapState.size = math.clamp(data.size, 110, 280)
+            applyMiniSize()
+        end
+        if type(data.showNames) == "boolean" then mapState.showNames = data.showNames end
+        if type(data.autoSave) == "boolean" then mapState.autoSave = data.autoSave end
+        for _, w in ipairs(mapState.waypoints) do
+            if w.part then w.part:Destroy() end
+        end
+        mapState.waypoints = {}
+        if type(data.waypoints) == "table" then
+            for _, item in ipairs(data.waypoints) do
+                if type(item.x) == "number" then
+                    addWaypoint(Vector3.new(item.x, item.y or 0, item.z or 0), item.name, item.c)
+                end
+            end
+        end
+    end
+
+    addWaypoint = function(pos, name, colorIndex)
         if #mapState.waypoints >= 24 then
             MTRN.Notify("Map", "Waypoint limit reached", "Warn")
             return
@@ -5361,20 +5505,20 @@ do
         OnToggle = function(on) MTRN.SetFloatPlatform(on) end,
     }).Frame.LayoutOrder = 2
 
-    local floatShowBtn = Instance.new("TextButton")
-    floatShowBtn.Size = UDim2.new(1, 0, 0, 24)
-    floatShowBtn.BackgroundColor3 = COLORS.Row
-    floatShowBtn.BorderSizePixel = 0
-    floatShowBtn.Text = "Show Floating Controls"
-    floatShowBtn.Font = Enum.Font.GothamBold
-    floatShowBtn.TextSize = 11
-    floatShowBtn.TextColor3 = COLORS.SubText
-    floatShowBtn.AutoButtonColor = false
-    floatShowBtn.LayoutOrder = 3
-    floatShowBtn.Parent = posSec
-    Instance.new("UICorner", floatShowBtn).CornerRadius = UDim.new(0, 6)
-    floatShowBtn.MouseButton1Click:Connect(function()
-        if floatMiniUI then floatMiniUI.Visible = true end
+    local renderMapBtn = Instance.new("TextButton")
+    renderMapBtn.Size = UDim2.new(1, 0, 0, 28)
+    renderMapBtn.BackgroundColor3 = COLORS.Row
+    renderMapBtn.BorderSizePixel = 0
+    renderMapBtn.Text = "Render entire map (can freeze for seconds)"
+    renderMapBtn.Font = Enum.Font.GothamBold
+    renderMapBtn.TextSize = 11
+    renderMapBtn.TextColor3 = COLORS.Text
+    renderMapBtn.AutoButtonColor = false
+    renderMapBtn.LayoutOrder = 3
+    renderMapBtn.Parent = posSec
+    Instance.new("UICorner", renderMapBtn).CornerRadius = UDim.new(0, 6)
+    renderMapBtn.MouseButton1Click:Connect(function()
+        renderEntireMap()
     end)
 
     createFeature(posSec, {
@@ -5716,6 +5860,293 @@ do
         rb.TextColor3 = Color3.new(1, 1, 1); rb.AutoButtonColor = false
         rb.Parent = row; Instance.new("UICorner", rb).CornerRadius = UDim.new(0, 6)
         rb.MouseButton1Click:Connect(function() showSC(preset.Name, preset.URL, preset.Color) end)
+    end
+end
+
+-- ═══════════════════════════════════════════════════════════
+-- MISC CONFIGS
+-- ═══════════════════════════════════════════════════════════
+do
+    local HttpService = game:GetService("HttpService")
+    local FILE = "MTRN_configs.json"
+    local store = { autoload = nil, list = {} }
+
+    local function udimPack(u)
+        return { u.X.Scale, u.X.Offset, u.Y.Scale, u.Y.Offset }
+    end
+    local function udimUnpack(t)
+        if type(t) ~= "table" then return nil end
+        return UDim2.new(tonumber(t[1]) or 0, tonumber(t[2]) or 0, tonumber(t[3]) or 0, tonumber(t[4]) or 0)
+    end
+    local function readStore()
+        if type(readfile) ~= "function" or type(isfile) ~= "function" then return end
+        local okE, exists = pcall(isfile, FILE)
+        if not okE or not exists then return end
+        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(FILE)) end)
+        if ok and type(data) == "table" then
+            store.autoload = data.autoload
+            store.list = type(data.list) == "table" and data.list or {}
+        end
+    end
+    local function writeStore()
+        if type(writefile) ~= "function" then return false end
+        return pcall(function() writefile(FILE, HttpService:JSONEncode(store)) end)
+    end
+    local function colPack(c)
+        return { math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5) }
+    end
+    local function colUnpack(t, fallback)
+        if type(t) ~= "table" then return fallback end
+        return Color3.fromRGB(tonumber(t[1]) or 255, tonumber(t[2]) or 255, tonumber(t[3]) or 255)
+    end
+
+    local function captureConfig()
+        local features = {}
+        for id, item in pairs(MTRN.ConfigItems or {}) do
+            local row = {}
+            if item.toggle then row.toggle = item.toggle.Get() end
+            if item.slider then row.slider = item.slider.Get() end
+            if item.keybind then
+                local k = item.keybind.Get()
+                row.key = k and k.Name or "None"
+            end
+            features[id] = row
+        end
+        local cycles = {}
+        for id, item in pairs(MTRN.ConfigCycles or {}) do
+            cycles[id] = item.Get()
+        end
+        local ui = {}
+        for name, gui in pairs(MTRN.UiWidgets or {}) do
+            if gui and gui.Parent then
+                ui[name] = { pos = udimPack(gui.Position), size = udimPack(gui.Size) }
+            end
+        end
+        local esp
+        if MTRN.EspLook then
+            local L = MTRN.EspLook
+            esp = {
+                chams = colPack(L.chams), box = colPack(L.box), name = colPack(L.name),
+                tracer = colPack(L.tracer), skeleton = colPack(L.skeleton), moving = colPack(L.moving),
+                enemy = colPack(L.enemy), skeletonWidth = L.skeletonWidth,
+            }
+        end
+        return {
+            features = features,
+            cycles = cycles,
+            ui = ui,
+            esp = esp,
+            map = MTRN.CaptureMap and MTRN.CaptureMap() or nil,
+        }
+    end
+
+    local function applyConfig(data)
+        if type(data) ~= "table" then return end
+        if type(data.features) == "table" then
+            for id, row in pairs(data.features) do
+                local item = MTRN.ConfigItems and MTRN.ConfigItems[id]
+                if item and type(row) == "table" then
+                    if item.slider and type(row.slider) == "number" then pcall(item.slider.Set, row.slider) end
+                    if item.keybind and row.key then pcall(item.keybind.Set, row.key) end
+                    if item.toggle and type(row.toggle) == "boolean" then pcall(item.toggle.Set, row.toggle) end
+                end
+            end
+        end
+        if type(data.cycles) == "table" then
+            for id, text in pairs(data.cycles) do
+                local item = MTRN.ConfigCycles and MTRN.ConfigCycles[id]
+                if item and type(text) == "string" then pcall(item.Apply, text) end
+            end
+        end
+        if data.map and MTRN.ApplyMap then pcall(MTRN.ApplyMap, data.map) end
+        if type(data.esp) == "table" and MTRN.EspLook then
+            local L = MTRN.EspLook
+            L.chams = colUnpack(data.esp.chams, L.chams)
+            L.box = colUnpack(data.esp.box, L.box)
+            L.name = colUnpack(data.esp.name, L.name)
+            L.tracer = colUnpack(data.esp.tracer, L.tracer)
+            L.skeleton = colUnpack(data.esp.skeleton, L.skeleton)
+            L.moving = colUnpack(data.esp.moving, L.moving)
+            L.enemy = colUnpack(data.esp.enemy, L.enemy)
+            if type(data.esp.skeletonWidth) == "number" then
+                L.skeletonWidth = math.clamp(data.esp.skeletonWidth, 1, 8)
+            end
+            if MTRN.EspMarks then
+                for _, fn in pairs(MTRN.EspMarks) do pcall(fn) end
+            end
+        end
+        if type(data.ui) == "table" then
+            for name, pack in pairs(data.ui) do
+                local gui = MTRN.UiWidgets and MTRN.UiWidgets[name]
+                if gui and type(pack) == "table" then
+                    local pos = udimUnpack(pack.pos)
+                    if pos then gui.Position = pos end
+                    if name ~= "Rewind" then
+                        local size = udimUnpack(pack.size)
+                        if size then gui.Size = size end
+                    end
+                end
+            end
+        end
+    end
+
+    readStore()
+
+    local page = pages.Misc
+    local holder = page and page.container
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, 0, 1, 0)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 4
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(80, 90, 110)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.CanvasSize = UDim2.new()
+    scroll.Parent = holder
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 8)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = scroll
+    local pad = Instance.new("UIPadding")
+    pad.PaddingTop = UDim.new(0, 4)
+    pad.PaddingBottom = UDim.new(0, 12)
+    pad.Parent = scroll
+
+    local hint = Instance.new("TextLabel")
+    hint.BackgroundTransparency = 1
+    hint.Size = UDim2.new(1, 0, 0, 32)
+    hint.Font = Enum.Font.Gotham
+    hint.TextSize = 11
+    hint.TextWrapped = true
+    hint.TextXAlignment = Enum.TextXAlignment.Left
+    hint.TextColor3 = COLORS.SubText
+    hint.Text = "No auto config = after you leave and execute again, everything is back to default."
+    hint.LayoutOrder = 1
+    hint.Parent = scroll
+
+    local saveBtn = Instance.new("TextButton")
+    saveBtn.Size = UDim2.new(1, 0, 0, 30)
+    saveBtn.BackgroundColor3 = COLORS.Accent
+    saveBtn.Text = "Save Config"
+    saveBtn.Font = Enum.Font.GothamBold
+    saveBtn.TextSize = 13
+    saveBtn.TextColor3 = Color3.new(1, 1, 1)
+    saveBtn.AutoButtonColor = false
+    saveBtn.LayoutOrder = 2
+    saveBtn.Parent = scroll
+    Instance.new("UICorner", saveBtn).CornerRadius = UDim.new(0, 6)
+
+    local list = Instance.new("Frame")
+    list.BackgroundTransparency = 1
+    list.Size = UDim2.new(1, 0, 0, 0)
+    list.AutomaticSize = Enum.AutomaticSize.Y
+    list.LayoutOrder = 3
+    list.Parent = scroll
+    local listLayout = Instance.new("UIListLayout")
+    listLayout.Padding = UDim.new(0, 6)
+    listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    listLayout.Parent = list
+
+    local function refreshList()
+        for _, child in ipairs(list:GetChildren()) do
+            if not child:IsA("UIListLayout") then child:Destroy() end
+        end
+        for index, cfg in ipairs(store.list) do
+            local row = Instance.new("Frame")
+            row.Size = UDim2.new(1, 0, 0, 36)
+            row.BackgroundColor3 = COLORS.Row
+            row.BorderSizePixel = 0
+            row.LayoutOrder = index
+            row.Parent = list
+            Instance.new("UICorner", row).CornerRadius = UDim.new(0, 6)
+
+            local nameBox = Instance.new("TextBox")
+            nameBox.Size = UDim2.new(1, -168, 0, 24)
+            nameBox.Position = UDim2.new(0, 8, 0.5, -12)
+            nameBox.BackgroundColor3 = COLORS.Background
+            nameBox.Text = cfg.name or ("Config " .. index)
+            nameBox.Font = Enum.Font.Gotham
+            nameBox.TextSize = 12
+            nameBox.TextColor3 = COLORS.Text
+            nameBox.ClearTextOnFocus = false
+            nameBox.Parent = row
+            Instance.new("UICorner", nameBox).CornerRadius = UDim.new(0, 4)
+            nameBox.FocusLost:Connect(function()
+                local text = nameBox.Text
+                if text == "" then text = "Config " .. index end
+                local old = cfg.name
+                cfg.name = text
+                nameBox.Text = text
+                if store.autoload == old then store.autoload = text end
+                writeStore()
+                refreshList()
+            end)
+
+            local function smallBtn(text, x, color)
+                local b = Instance.new("TextButton")
+                b.Size = UDim2.fromOffset(46, 24)
+                b.Position = UDim2.new(1, x, 0.5, -12)
+                b.BackgroundColor3 = color
+                b.Text = text
+                b.Font = Enum.Font.GothamBold
+                b.TextSize = 11
+                b.TextColor3 = Color3.new(1, 1, 1)
+                b.AutoButtonColor = false
+                b.Parent = row
+                Instance.new("UICorner", b).CornerRadius = UDim.new(0, 4)
+                return b
+            end
+            local loadBtn = smallBtn("Load", -154, COLORS.Accent)
+            local autoBtn = smallBtn("Auto", -104, store.autoload == cfg.name and COLORS.Green or COLORS.Background)
+            autoBtn.TextColor3 = store.autoload == cfg.name and Color3.new(1, 1, 1) or COLORS.SubText
+            local delBtn = smallBtn("X", -54, COLORS.Red)
+
+            loadBtn.MouseButton1Click:Connect(function()
+                applyConfig(cfg.data)
+                MTRN.Notify("Config", "Loaded " .. (cfg.name or "config"), "Info")
+            end)
+            autoBtn.MouseButton1Click:Connect(function()
+                if store.autoload == cfg.name then
+                    store.autoload = nil
+                    MTRN.Notify("Config", "Auto load off. Next execute starts fresh.", "Info")
+                else
+                    store.autoload = cfg.name
+                    MTRN.Notify("Config", "Auto load: " .. cfg.name, "Info")
+                end
+                writeStore()
+                refreshList()
+            end)
+            delBtn.MouseButton1Click:Connect(function()
+                if store.autoload == cfg.name then store.autoload = nil end
+                table.remove(store.list, index)
+                writeStore()
+                refreshList()
+            end)
+        end
+    end
+
+    saveBtn.MouseButton1Click:Connect(function()
+        local n = #store.list + 1
+        table.insert(store.list, { name = "Config " .. n, data = captureConfig() })
+        if writeStore() then
+            MTRN.Notify("Config", "Saved Config " .. n, "Info")
+        else
+            MTRN.Notify("Config", "This executor cannot save files", "Warn")
+        end
+        refreshList()
+    end)
+
+    refreshList()
+    if store.autoload then
+        task.delay(0.4, function()
+            for _, cfg in ipairs(store.list) do
+                if cfg.name == store.autoload then
+                    applyConfig(cfg.data)
+                    MTRN.Notify("Config", "Auto loaded " .. cfg.name, "Info")
+                    break
+                end
+            end
+        end)
     end
 end
 
