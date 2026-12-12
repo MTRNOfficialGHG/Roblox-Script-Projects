@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 15: Misc-Configs (Toggles, Regler, Keybinds, UI-Positionen) und volles Map-Rendern.
+-- Update 16: Dächer bleiben. Unter einer Decke zoomt die Karte ran, rauszoomen geht trotzdem.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -5039,7 +5039,6 @@ do
                 baked.busy = false
                 return
             end
-            local ceil = pos.Y + 7
             local grid = 14
             local cell = (half * 2) / grid
             local buckets = {}
@@ -5047,8 +5046,7 @@ do
             for _, part in ipairs(parts) do
                 if part:IsA("BasePart") and part.Transparency < 0.98 and not part:IsDescendantOf(mapFolder) then
                     local model = part:FindFirstAncestorOfClass("Model")
-                    local bot = part.Position.Y - part.Size.Y * 0.5
-                    if bot <= ceil and not (model and model:FindFirstChildOfClass("Humanoid")) then
+                    if not (model and model:FindFirstChildOfClass("Humanoid")) then
                         if part.Size.X >= 8 or part.Size.Z >= 8 or part.Size.Y >= 8 then
                             table.insert(floors, part)
                         else
@@ -5129,17 +5127,13 @@ do
         MTRN.Notify("Map", "Rendering the whole map. This can freeze for a few seconds.", "Warn")
         task.spawn(function()
             local pos = hrp.Position
-            local ceil = pos.Y + 12
             local list = {}
             for _, d in ipairs(workspace:GetDescendants()) do
                 if d:IsA("BasePart") and d.Transparency < 0.98 and not d:IsDescendantOf(mapFolder) then
                     local model = d:FindFirstAncestorOfClass("Model")
                     if not (model and model:FindFirstChildOfClass("Humanoid")) then
-                        local bot = d.Position.Y - d.Size.Y * 0.5
-                        if bot <= ceil then
-                            table.insert(list, d)
-                            if #list >= 2800 then break end
-                        end
+                        table.insert(list, d)
+                        if #list >= 2800 then break end
                     end
                 end
             end
@@ -5259,32 +5253,36 @@ do
                 focus = focus + Vector3.new(mapState.panX or 0, 0, mapState.panZ or 0)
             end
             local gap = ceilingGap(hrp)
-            local miniZoom = mapState.zoom
-            local bigZoom = mapState.zoom * 1.6
-            if gap then
-                local tight = math.clamp(gap * 2.8, 16, 58)
-                miniZoom = math.min(miniZoom, tight)
-                bigZoom = math.min(bigZoom, tight)
+            if not gap then
+                mapState.wasIndoor = false
+            elseif not mapState.wasIndoor then
+                mapState.wasIndoor = true
+                mapState.userZoomedOut = false
             end
+            local function pickZoom(base)
+                if gap and not mapState.userZoomedOut then
+                    return math.min(base, math.clamp(gap * 2.8, 16, 58))
+                end
+                return base
+            end
+            local miniZoom = pickZoom(mapState.zoom)
+            local bigZoom = pickZoom(mapState.zoom * 1.6)
+            local camGap = (gap and not mapState.userZoomedOut) and gap or nil
+            mapState.viewMini = miniZoom
+            mapState.viewBig = bigZoom
             local zoom = mapState.zoom * 1.7
-            aimWorldCam(focus, not showBig, showBig and bigZoom or miniZoom, gap)
+            aimWorldCam(focus, not showBig, showBig and bigZoom or miniZoom, camGap)
             if chunkChanged(focus, zoom) then
                 rebuildWorld(focus, zoom)
             end
         end
         if hrp and showMini then
             local s = miniCanvas.AbsoluteSize.X
-            local gap = ceilingGap(hrp)
-            local miniZoom = mapState.zoom
-            if gap then miniZoom = math.min(miniZoom, math.clamp(gap * 2.8, 16, 58)) end
-            if s > 8 then paint(miniCanvas, miniPool, miniArrow, s, miniZoom, true, mapState.showNames, false) end
+            if s > 8 then paint(miniCanvas, miniPool, miniArrow, s, mapState.viewMini or mapState.zoom, true, mapState.showNames, false) end
         end
         if hrp and showBig then
             local s = layoutBig()
-            local gap = ceilingGap(hrp)
-            local bigZoom = mapState.zoom * 1.6
-            if gap then bigZoom = math.min(bigZoom, math.clamp(gap * 2.8, 16, 58)) end
-            paint(bigCanvas, bigPool, bigArrow, s, bigZoom, false, mapState.showNames, false)
+            paint(bigCanvas, bigPool, bigArrow, s, mapState.viewBig or (mapState.zoom * 1.6), false, mapState.showNames, false)
         end
         for _, w in ipairs(mapState.waypoints) do
             refreshWaypointLabel(w)
@@ -5305,6 +5303,9 @@ do
     end
     MTRN.SetMapZoom = function(v)
         mapState.zoomTarget = math.clamp(v, 40, 1400)
+        if mapState.zoomTarget > (mapState.zoom or 0) + 2 then
+            mapState.userZoomedOut = true
+        end
         mapState.zoomTouch = tick()
         mapState.zoomSaved = false
     end
@@ -5329,6 +5330,9 @@ do
         local nextZoom = math.clamp(base * mult, 40, 1400)
         if math.abs(nextZoom - base) < 0.2 then return end
         mapState.zoomTarget = nextZoom
+        if mult > 1 then
+            mapState.userZoomedOut = true
+        end
         mapState.zoomTouch = tick()
         mapState.zoomSaved = false
         zoomTouchAt = tick()
