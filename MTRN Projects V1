@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 19: Minimap zoomt ran, bis die Sicht auf dich frei ist. Große Map bleibt frei.
+-- Update 20: Minimap sucht die unterste Decke, egal welcher Typ, und zoomt darunter.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -5010,63 +5010,52 @@ do
         viewCam.FieldOfView = math.clamp(math.deg(2 * math.atan(math.max(zoom, 1) / height)), 5, 120)
     end
 
+    local function partBottom(part)
+        local cf, s = part.CFrame, part.Size
+        local h = (math.abs(cf.RightVector.Y) * s.X + math.abs(cf.UpVector.Y) * s.Y + math.abs(cf.LookVector.Y) * s.Z) * 0.5
+        return part.Position.Y - h
+    end
+
     local function firstCeiling(playerPos)
-        local params = RaycastParams.new()
+        local params = OverlapParams.new()
         params.FilterType = Enum.RaycastFilterType.Exclude
         local ignore = { mapFolder }
         if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
         params.FilterDescendantsInstances = ignore
-        local hit = workspace:Raycast(playerPos + Vector3.new(0, 2, 0), Vector3.new(0, 80, 0), params)
-        if not hit or hit.Distance > 35 or not hit.Instance:IsA("BasePart") then
-            return nil
+        local ok, parts = pcall(function()
+            return workspace:GetPartBoundsInBox(CFrame.new(playerPos + Vector3.new(0, 26, 0)), Vector3.new(18, 48, 18), params)
+        end)
+        if not ok or type(parts) ~= "table" then return nil end
+        local head = playerPos.Y + 2.2
+        local lowest = nil
+        for _, part in ipairs(parts) do
+            if part:IsA("BasePart") and part.Transparency < 0.98 and not part:IsDescendantOf(mapFolder) then
+                local model = part:FindFirstAncestorOfClass("Model")
+                if not (model and model:FindFirstChildOfClass("Humanoid")) then
+                    local bot = partBottom(part)
+                    if bot > head and bot < playerPos.Y + 46 then
+                        if not lowest or bot < lowest then lowest = bot end
+                    end
+                end
+            end
         end
-        local part = hit.Instance
-        return {
-            part = part,
-            bot = hit.Position.Y - 1,
-            top = hit.Position.Y + math.max(part.Size.Y, 1) + 2,
-            head = playerPos.Y + 3,
-        }
+        if not lowest then return nil end
+        return { bot = lowest - 1, top = lowest + 7, head = head }
     end
 
     local function isFirstCeiling(part, band)
-        if not band or part == band.part then
-            return band ~= nil and part == band.part
-        end
-        if part.Size.Y > 16 then return false end
-        local bot = part.Position.Y - part.Size.Y * 0.5
-        local top = part.Position.Y + part.Size.Y * 0.5
+        if not band or not part:IsA("BasePart") then return false end
+        local bot = partBottom(part)
         if bot < band.head then return false end
-        return top >= band.bot and bot <= band.top
+        return bot >= band.bot and bot <= band.top
     end
 
     local function miniZoomUntilClear(hrp, baseZoom)
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        local ignore = { mapFolder }
-        if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
-        params.FilterDescendantsInstances = ignore
         local band = firstCeiling(hrp.Position)
-        local zoom = baseZoom
-        for _ = 1, 6 do
-            local height = math.max(zoom * 0.9, 1)
-            local origin = hrp.Position + Vector3.new(0, height, 0)
-            local hit = workspace:Raycast(origin, Vector3.new(0, -(height - 3), 0), params)
-            if hit and isFirstCeiling(hit.Instance, band) then
-                local below = hit.Position - Vector3.new(0, 0.5, 0)
-                hit = workspace:Raycast(below, Vector3.new(0, (hrp.Position.Y + 3) - below.Y, 0), params)
-            end
-            if not hit or isFirstCeiling(hit.Instance, band) then
-                return zoom
-            end
-            local gap = hit.Position.Y - hrp.Position.Y
-            local nextZoom = math.clamp(gap * 0.7, 6, zoom)
-            if nextZoom >= zoom - 0.4 then
-                return math.max(6, zoom * 0.85)
-            end
-            zoom = nextZoom
-        end
-        return zoom
+        if not band then return baseZoom end
+        local underside = band.bot + 1
+        local height = math.max(underside - hrp.Position.Y - 1.5, 1.5)
+        return math.min(baseZoom, height / 0.9)
     end
 
     local baked = { center = nil, zoom = 0, busy = false }
