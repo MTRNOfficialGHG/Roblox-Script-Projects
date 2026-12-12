@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 18: Map backt nicht mehr bei Zoom, Ziehen oder normalem Laufen.
+-- Update 19: Minimap zoomt ran, bis die Sicht auf dich frei ist. Große Map bleibt frei.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -5040,6 +5040,35 @@ do
         return top >= band.bot and bot <= band.top
     end
 
+    local function miniZoomUntilClear(hrp, baseZoom)
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        local ignore = { mapFolder }
+        if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
+        params.FilterDescendantsInstances = ignore
+        local band = firstCeiling(hrp.Position)
+        local zoom = baseZoom
+        for _ = 1, 6 do
+            local height = math.max(zoom * 0.9, 1)
+            local origin = hrp.Position + Vector3.new(0, height, 0)
+            local hit = workspace:Raycast(origin, Vector3.new(0, -(height - 3), 0), params)
+            if hit and isFirstCeiling(hit.Instance, band) then
+                local below = hit.Position - Vector3.new(0, 0.5, 0)
+                hit = workspace:Raycast(below, Vector3.new(0, (hrp.Position.Y + 3) - below.Y, 0), params)
+            end
+            if not hit or isFirstCeiling(hit.Instance, band) then
+                return zoom
+            end
+            local gap = hit.Position.Y - hrp.Position.Y
+            local nextZoom = math.clamp(gap * 0.7, 6, zoom)
+            if nextZoom >= zoom - 0.4 then
+                return math.max(6, zoom * 0.85)
+            end
+            zoom = nextZoom
+        end
+        return zoom
+    end
+
     local baked = { center = nil, zoom = 0, busy = false }
 
     local function rebuildWorld(pos, zoom)
@@ -5271,6 +5300,13 @@ do
                 focus = focus + Vector3.new(mapState.panX or 0, 0, mapState.panZ or 0)
             end
             local miniZoom = mapState.zoom
+            if not showBig then
+                if tick() - (mapState.clearAt or 0) > 0.3 then
+                    mapState.clearAt = tick()
+                    mapState.clearZoom = miniZoomUntilClear(hrp, mapState.zoom)
+                end
+                miniZoom = mapState.clearZoom or miniZoom
+            end
             local bigZoom = mapState.zoom * 1.6
             mapState.viewMini = miniZoom
             mapState.viewBig = bigZoom
