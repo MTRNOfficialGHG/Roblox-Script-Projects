@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 16: Dächer bleiben. Unter einer Decke zoomt die Karte ran, rauszoomen geht trotzdem.
+-- Update 17: Nur die erste Decke über dir fällt weg. Zoom hat kein Innen- oder Außenlimit mehr.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -4481,7 +4481,7 @@ do
         end)
         if not ok or type(data) ~= "table" then return end
         if type(data.zoom) == "number" then
-            mapState.zoom = math.clamp(data.zoom, 40, 1400)
+            mapState.zoom = math.clamp(data.zoom, 2, 50000)
             mapState.zoomTarget = mapState.zoom
         end
         if type(data.size) == "number" then mapState.size = math.clamp(data.size, 110, 280) end
@@ -4996,7 +4996,7 @@ do
     end
 
     local function aimWorldCam(focus, radar, zoom, ceilingGap)
-        local height = ceilingGap and math.max(ceilingGap - 0.6, 3.5) or math.max(zoom * 0.9, 30)
+        local height = math.max(zoom * 0.9, 1)
         local eye = Vector3.new(focus.X, focus.Y + height, focus.Z)
         local up
         if radar then
@@ -5007,20 +5007,37 @@ do
             up = Vector3.new(0, 0, -1)
         end
         viewCam.CFrame = CFrame.lookAt(eye, Vector3.new(focus.X, focus.Y, focus.Z), up)
-        viewCam.FieldOfView = math.clamp(math.deg(2 * math.atan(zoom / height)), 15, 110)
+        viewCam.FieldOfView = math.clamp(math.deg(2 * math.atan(math.max(zoom, 1) / height)), 5, 120)
     end
 
-    local function ceilingGap(hrp)
+    local function firstCeiling(playerPos)
         local params = RaycastParams.new()
         params.FilterType = Enum.RaycastFilterType.Exclude
         local ignore = { mapFolder }
         if LocalPlayer.Character then table.insert(ignore, LocalPlayer.Character) end
         params.FilterDescendantsInstances = ignore
-        local hit = workspace:Raycast(hrp.Position + Vector3.new(0, 1.5, 0), Vector3.new(0, 50, 0), params)
-        if hit and hit.Distance < 26 then
-            return hit.Distance
+        local hit = workspace:Raycast(playerPos + Vector3.new(0, 2, 0), Vector3.new(0, 80, 0), params)
+        if not hit or hit.Distance > 35 or not hit.Instance:IsA("BasePart") then
+            return nil
         end
-        return nil
+        local part = hit.Instance
+        return {
+            part = part,
+            bot = hit.Position.Y - 1,
+            top = hit.Position.Y + math.max(part.Size.Y, 1) + 2,
+            head = playerPos.Y + 3,
+        }
+    end
+
+    local function isFirstCeiling(part, band)
+        if not band or part == band.part then
+            return band ~= nil and part == band.part
+        end
+        if part.Size.Y > 16 then return false end
+        local bot = part.Position.Y - part.Size.Y * 0.5
+        local top = part.Position.Y + part.Size.Y * 0.5
+        if bot < band.head then return false end
+        return top >= band.bot and bot <= band.top
     end
 
     local baked = { center = nil, zoom = 0, busy = false }
@@ -5030,8 +5047,10 @@ do
         baked.busy = true
         baked.center = pos
         baked.zoom = zoom
+        local band = firstCeiling(pos)
+        baked.ceiling = band and band.part or nil
         task.spawn(function()
-            local half = math.clamp(zoom, 40, 1400)
+            local half = math.clamp(zoom, 20, 3000)
             local ok, parts = pcall(function()
                 return workspace:GetPartBoundsInBox(CFrame.new(pos), Vector3.new(half * 2, 500, half * 2))
             end)
@@ -5046,7 +5065,7 @@ do
             for _, part in ipairs(parts) do
                 if part:IsA("BasePart") and part.Transparency < 0.98 and not part:IsDescendantOf(mapFolder) then
                     local model = part:FindFirstAncestorOfClass("Model")
-                    if not (model and model:FindFirstChildOfClass("Humanoid")) then
+                    if not (model and model:FindFirstChildOfClass("Humanoid")) and not isFirstCeiling(part, band) then
                         if part.Size.X >= 8 or part.Size.Z >= 8 or part.Size.Y >= 8 then
                             table.insert(floors, part)
                         else
@@ -5098,6 +5117,12 @@ do
         if baked.busy then return false end
         if not baked.center then return true end
         local moved = (Vector3.new(pos.X - baked.center.X, 0, pos.Z - baked.center.Z)).Magnitude
+        local band = firstCeiling(pos)
+        local ceilPart = band and band.part or nil
+        if ceilPart ~= baked.ceiling then
+            baked.full = false
+            return true
+        end
         if baked.full then
             if moved > 900 then
                 baked.full = false
@@ -5124,12 +5149,16 @@ do
         end
         baked.busy = true
         baked.full = true
+        baked.ceiling = nil
+        local preBand = firstCeiling(hrp.Position)
+        baked.ceiling = preBand and preBand.part or nil
         MTRN.Notify("Map", "Rendering the whole map. This can freeze for a few seconds.", "Warn")
         task.spawn(function()
             local pos = hrp.Position
+            local band = firstCeiling(pos)
             local list = {}
             for _, d in ipairs(workspace:GetDescendants()) do
-                if d:IsA("BasePart") and d.Transparency < 0.98 and not d:IsDescendantOf(mapFolder) then
+                if d:IsA("BasePart") and d.Transparency < 0.98 and not d:IsDescendantOf(mapFolder) and not isFirstCeiling(d, band) then
                     local model = d:FindFirstAncestorOfClass("Model")
                     if not (model and model:FindFirstChildOfClass("Humanoid")) then
                         table.insert(list, d)
@@ -5181,7 +5210,7 @@ do
     MTRN.ApplyMap = function(data)
         if type(data) ~= "table" then return end
         if type(data.zoom) == "number" then
-            mapState.zoom = math.clamp(data.zoom, 40, 1400)
+            mapState.zoom = math.clamp(data.zoom, 2, 50000)
             mapState.zoomTarget = mapState.zoom
         end
         if type(data.size) == "number" then
@@ -5252,26 +5281,12 @@ do
             if showBig then
                 focus = focus + Vector3.new(mapState.panX or 0, 0, mapState.panZ or 0)
             end
-            local gap = ceilingGap(hrp)
-            if not gap then
-                mapState.wasIndoor = false
-            elseif not mapState.wasIndoor then
-                mapState.wasIndoor = true
-                mapState.userZoomedOut = false
-            end
-            local function pickZoom(base)
-                if gap and not mapState.userZoomedOut then
-                    return math.min(base, math.clamp(gap * 2.8, 16, 58))
-                end
-                return base
-            end
-            local miniZoom = pickZoom(mapState.zoom)
-            local bigZoom = pickZoom(mapState.zoom * 1.6)
-            local camGap = (gap and not mapState.userZoomedOut) and gap or nil
+            local miniZoom = mapState.zoom
+            local bigZoom = mapState.zoom * 1.6
             mapState.viewMini = miniZoom
             mapState.viewBig = bigZoom
             local zoom = mapState.zoom * 1.7
-            aimWorldCam(focus, not showBig, showBig and bigZoom or miniZoom, camGap)
+            aimWorldCam(focus, not showBig, showBig and bigZoom or miniZoom, nil)
             if chunkChanged(focus, zoom) then
                 rebuildWorld(focus, zoom)
             end
@@ -5302,10 +5317,7 @@ do
         if on then layoutBig() end
     end
     MTRN.SetMapZoom = function(v)
-        mapState.zoomTarget = math.clamp(v, 40, 1400)
-        if mapState.zoomTarget > (mapState.zoom or 0) + 2 then
-            mapState.userZoomedOut = true
-        end
+        mapState.zoomTarget = math.clamp(v, 2, 50000)
         mapState.zoomTouch = tick()
         mapState.zoomSaved = false
     end
@@ -5327,12 +5339,9 @@ do
     local zoomTouchAt = 0
     local function nudgeZoom(mult)
         local base = mapState.zoomTarget or mapState.zoom
-        local nextZoom = math.clamp(base * mult, 40, 1400)
+        local nextZoom = math.clamp(base * mult, 2, 50000)
         if math.abs(nextZoom - base) < 0.2 then return end
         mapState.zoomTarget = nextZoom
-        if mult > 1 then
-            mapState.userZoomedOut = true
-        end
         mapState.zoomTouch = tick()
         mapState.zoomSaved = false
         zoomTouchAt = tick()
@@ -5545,7 +5554,7 @@ do
         Label = "Map Zoom",
         SubLabel = "Scroll wheel or pinch. Smaller number = closer",
         Toggle = false,
-        Slider = { 40, 1400, mapState.zoom },
+        Slider = { 2, 20000, mapState.zoom },
         OnSlider = function(v)
             if mapState.zoomLock then return end
             MTRN.SetMapZoom(v)
