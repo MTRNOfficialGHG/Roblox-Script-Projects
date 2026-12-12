@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 17: Nur die erste Decke über dir fällt weg. Zoom hat kein Innen- oder Außenlimit mehr.
+-- Update 18: Map backt nicht mehr bei Zoom, Ziehen oder normalem Laufen.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -5047,6 +5047,7 @@ do
         baked.busy = true
         baked.center = pos
         baked.zoom = zoom
+        baked.at = tick()
         local band = firstCeiling(pos)
         baked.ceiling = band and band.part or nil
         task.spawn(function()
@@ -5113,28 +5114,15 @@ do
         end)
     end
 
-    local function chunkChanged(pos, zoom)
+    local function chunkChanged(pos)
         if baked.busy then return false end
         if not baked.center then return true end
+        if tick() - (baked.at or 0) < 8 then return false end
         local moved = (Vector3.new(pos.X - baked.center.X, 0, pos.Z - baked.center.Z)).Magnitude
-        local band = firstCeiling(pos)
-        local ceilPart = band and band.part or nil
-        if ceilPart ~= baked.ceiling then
-            baked.full = false
-            return true
-        end
         if baked.full then
-            if moved > 900 then
-                baked.full = false
-                return true
-            end
-            return false
+            return moved > 1400
         end
-        if moved > math.max(90, baked.zoom * 0.42) then return true end
-        if math.abs(zoom - baked.zoom) > math.max(40, baked.zoom * 0.22) and (tick() - (mapState.zoomTouch or 0)) > 0.6 then
-            return true
-        end
-        return false
+        return moved > 280
     end
 
     local function renderEntireMap()
@@ -5149,6 +5137,7 @@ do
         end
         baked.busy = true
         baked.full = true
+        baked.at = tick()
         baked.ceiling = nil
         local preBand = firstCeiling(hrp.Position)
         baked.ceiling = preBand and preBand.part or nil
@@ -5287,8 +5276,8 @@ do
             mapState.viewBig = bigZoom
             local zoom = mapState.zoom * 1.7
             aimWorldCam(focus, not showBig, showBig and bigZoom or miniZoom, nil)
-            if chunkChanged(focus, zoom) then
-                rebuildWorld(focus, zoom)
+            if chunkChanged(hrp.Position) then
+                rebuildWorld(hrp.Position, math.max(mapState.zoom * 1.7, 240))
             end
         end
         if hrp and showMini then
