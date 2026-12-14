@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 20: Minimap sucht die unterste Decke, egal welcher Typ, und zoomt darunter.
+-- Update 21: Wegpunkt auf der großen Map nur per Doppeltipp setzen. Bearbeiten bleibt ein Tipp.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -4594,7 +4594,7 @@ do
     bigTitle.TextSize = 13
     bigTitle.TextXAlignment = Enum.TextXAlignment.Left
     bigTitle.TextColor3 = COLORS.Text
-    bigTitle.Text = "Drag to look around. Tap a waypoint name to edit"
+    bigTitle.Text = "Drag to look around. Double-tap to place. Tap a waypoint name to edit"
     bigTitle.ZIndex = 22
     bigTitle.Parent = bigCard
 
@@ -5452,10 +5452,37 @@ do
     end)
     UserInputService.InputEnded:Connect(function(input)
         if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local wasDrag = mapState.dragMoved
         mapDrag = nil
         task.delay(0.15, function()
             mapState.dragMoved = false
         end)
+        if not mapState.bigOpen or wasDrag or mapState.pinching then return end
+        if tick() < (mapState.pinchUntil or 0) then return end
+        if not pointInside(bigCanvas, input.Position.X, input.Position.Y) then return end
+        local inset = game:GetService("GuiService"):GetGuiInset()
+        local px = input.Position.X - inset.X - bigCanvas.AbsolutePosition.X
+        local py = input.Position.Y - inset.Y - bigCanvas.AbsolutePosition.Y
+        local hits = ScreenGui:GetGuiObjectsAtPosition(input.Position.X - inset.X, input.Position.Y - inset.Y)
+        for _, obj in ipairs(hits) do
+            if obj.Name == "Tag" or obj:GetAttribute("Kind") == "wp" then return end
+        end
+        local now = tick()
+        local spot = Vector2.new(px, py)
+        if mapState.placeTap and now - mapState.placeTap.t <= 0.4 and (spot - mapState.placeTap.p).Magnitude <= 30 then
+            mapState.placeTap = nil
+            local hrp = getHRP()
+            if not hrp then return end
+            local s = bigCanvas.AbsoluteSize.X
+            local zoom = mapState.viewBig or (mapState.zoom * 1.6)
+            local scale = (s * 0.5) / math.max(zoom, 1)
+            local x = hrp.Position.X + (mapState.panX or 0) + (px - s * 0.5) / scale
+            local z = hrp.Position.Z + (mapState.panZ or 0) + (py - s * 0.5) / scale
+            addWaypoint(Vector3.new(x, groundAt(x, z, hrp.Position.Y), z))
+            MTRN.Notify("Map", "Waypoint placed", "Info")
+        else
+            mapState.placeTap = { t = now, p = spot }
+        end
     end)
 
     local miniTap = nil
