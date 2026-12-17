@@ -1,5 +1,5 @@
 -- ✅ MTRN PROJECTS V1 — FIXED BUILD (01.12.2026) — DIESE VERSION IST DIE RICHTIGE
--- Update 21: Wegpunkt auf der großen Map nur per Doppeltipp setzen. Bearbeiten bleibt ein Tipp.
+-- Update 22: Minimap lädt die ganze Map einmal. Freecam-Pfeil blau, Drop here an der Kamera.
 -- Update 2: Fly hält in der Luft (kein Absinken, smooth) + Spinbot gleichzeitig.
 -- Gefixt: Anti-AFK, Moving Parts ESP, Rewind (Touch-Drag + Pfad bleibt bei Loslassen/Z),
 --         Coords + Floating Platform draggable (Maus+Touch).
@@ -3658,6 +3658,9 @@ do
         freecamButtons.Visible = false
     end
     MTRN.stopFreecam = stopFreecam
+    MTRN.InFreecam = function()
+        return visState.freecam == true
+    end
 
     createFeature(vs, {
         Label = "Freecam", SubLabel = "Arrow keys on keyboard",
@@ -4548,6 +4551,19 @@ do
     miniArrow.TextStrokeTransparency = 0
     miniArrow.ZIndex = 40
     miniArrow.Parent = miniCanvas
+    local miniFree = Instance.new("TextLabel")
+    miniFree.AnchorPoint = Vector2.new(0.5, 0.5)
+    miniFree.BackgroundTransparency = 1
+    miniFree.Size = UDim2.fromOffset(26, 26)
+    miniFree.Font = Enum.Font.GothamBold
+    miniFree.TextSize = 20
+    miniFree.Text = "▲"
+    miniFree.TextColor3 = Color3.fromRGB(80, 170, 255)
+    miniFree.TextStrokeColor3 = Color3.new(0, 0, 0)
+    miniFree.TextStrokeTransparency = 0
+    miniFree.Visible = false
+    miniFree.ZIndex = 41
+    miniFree.Parent = miniCanvas
 
     local worldView = Instance.new("ViewportFrame")
     worldView.Name = "WorldView"
@@ -4619,6 +4635,19 @@ do
     bigArrow.TextStrokeTransparency = 0
     bigArrow.ZIndex = 40
     bigArrow.Parent = bigCanvas
+    local bigFree = Instance.new("TextLabel")
+    bigFree.AnchorPoint = Vector2.new(0.5, 0.5)
+    bigFree.BackgroundTransparency = 1
+    bigFree.Size = UDim2.fromOffset(32, 32)
+    bigFree.Font = Enum.Font.GothamBold
+    bigFree.TextSize = 26
+    bigFree.Text = "▲"
+    bigFree.TextColor3 = Color3.fromRGB(80, 170, 255)
+    bigFree.TextStrokeColor3 = Color3.new(0, 0, 0)
+    bigFree.TextStrokeTransparency = 0
+    bigFree.Visible = false
+    bigFree.ZIndex = 41
+    bigFree.Parent = bigCanvas
 
     local COMPASS = {
         { t = "N", dir = Vector3.new(0, 0, -1), color = Color3.fromRGB(255, 90, 90) },
@@ -4828,6 +4857,19 @@ do
         else
             local look = cam.CFrame.LookVector
             arrow.Rotation = math.deg(math.atan2(look.X, -look.Z))
+        end
+        local freeArrow = holder == miniCanvas and miniFree or bigFree
+        local inFree = MTRN.InFreecam and MTRN.InFreecam()
+        if freeArrow then
+            if inFree then
+                local fx, fy = project(origin, cam.CFrame.Position, sizePx, zoom, radar)
+                freeArrow.Visible = true
+                freeArrow.Position = UDim2.fromOffset(fx, fy)
+                local look = cam.CFrame.LookVector
+                freeArrow.Rotation = radar and 0 or math.deg(math.atan2(look.X, -look.Z))
+            else
+                freeArrow.Visible = false
+            end
         end
         local compass = holder == miniCanvas and miniCompass or bigCompass
         placeCompass(compass, origin, sizePx, zoom, radar)
@@ -5133,49 +5175,84 @@ do
     end
 
     local function chunkChanged(pos)
-        if baked.busy then return false end
+        if baked.full or baked.busy then return false end
         if not baked.center then return true end
         if tick() - (baked.at or 0) < 8 then return false end
         local moved = (Vector3.new(pos.X - baked.center.X, 0, pos.Z - baked.center.Z)).Magnitude
-        if baked.full then
-            return moved > 1400
-        end
         return moved > 280
     end
 
     local function renderEntireMap()
-        if baked.busy then
-            MTRN.Notify("Map", "Already rendering", "Warn")
-            return
-        end
+        if baked.busy then return end
         local hrp = getHRP()
-        if not hrp then
-            MTRN.Notify("Map", "No character", "Warn")
-            return
-        end
+        if not hrp then return end
         baked.busy = true
-        baked.full = true
         baked.at = tick()
-        baked.ceiling = nil
-        local preBand = firstCeiling(hrp.Position)
-        baked.ceiling = preBand and preBand.part or nil
-        MTRN.Notify("Map", "Rendering the whole map. This can freeze for a few seconds.", "Warn")
         task.spawn(function()
-            local pos = hrp.Position
-            local band = firstCeiling(pos)
-            local list = {}
+            local parts = {}
+            local nScan = 0
             for _, d in ipairs(workspace:GetDescendants()) do
-                if d:IsA("BasePart") and d.Transparency < 0.98 and not d:IsDescendantOf(mapFolder) and not isFirstCeiling(d, band) then
+                nScan += 1
+                if nScan % 450 == 0 then task.wait() end
+                if d:IsA("BasePart") and d.Transparency < 0.98 and not d:IsDescendantOf(mapFolder) then
                     local model = d:FindFirstAncestorOfClass("Model")
                     if not (model and model:FindFirstChildOfClass("Humanoid")) then
-                        table.insert(list, d)
-                        if #list >= 2800 then break end
+                        table.insert(parts, d)
                     end
                 end
             end
+            local band = firstCeiling(hrp.Position)
+            local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge
+            local big, small = {}, {}
+            for _, p in ipairs(parts) do
+                if not isFirstCeiling(p, band) then
+                    local x, z = p.Position.X, p.Position.Z
+                    if x < minX then minX = x end
+                    if x > maxX then maxX = x end
+                    if z < minZ then minZ = z end
+                    if z > maxZ then maxZ = z end
+                    if p.Size.X >= 6 or p.Size.Z >= 6 or p.Size.Y >= 6 then
+                        table.insert(big, p)
+                    else
+                        table.insert(small, p)
+                    end
+                end
+            end
+            if minX == math.huge then
+                baked.busy = false
+                baked.full = true
+                return
+            end
+            local span = math.max(maxX - minX, maxZ - minZ, 1)
+            local grid = 28
+            local cell = span / grid
+            local function spread(list, perCell, limit)
+                local buckets, out = {}, {}
+                for _, p in ipairs(list) do
+                    if not p.Parent then continue end
+                    local gx = math.clamp(math.floor((p.Position.X - minX) / cell), 0, grid - 1)
+                    local gz = math.clamp(math.floor((p.Position.Z - minZ) / cell), 0, grid - 1)
+                    local key = gx + gz * grid
+                    local bucket = buckets[key]
+                    if not bucket then
+                        bucket = {}
+                        buckets[key] = bucket
+                    end
+                    if #bucket < perCell then
+                        table.insert(bucket, p)
+                        table.insert(out, p)
+                        if #out >= limit then break end
+                    end
+                end
+                return out
+            end
+            local chosen = spread(big, 10, 2400)
+            for _, p in ipairs(spread(small, 2, 800)) do
+                table.insert(chosen, p)
+            end
             worldModel:ClearAllChildren()
             local n = 0
-            for _, src in ipairs(list) do
+            for _, src in ipairs(chosen) do
                 if not src.Parent then continue end
                 local okC, clone = pcall(function() return src:Clone() end)
                 if okC and clone then
@@ -5188,17 +5265,30 @@ do
                     clone.CanCollide = false
                     clone.Parent = worldModel
                     n += 1
-                    if n % 40 == 0 then task.wait() end
+                    if n % 70 == 0 then task.wait() end
                 end
             end
-            baked.center = pos
-            baked.zoom = 4000
+            baked.center = hrp.Position
+            baked.zoom = math.max(span * 0.5, 500)
             baked.full = true
             baked.busy = false
-            MTRN.Notify("Map", "Map rendered (" .. n .. " parts)", "Info")
+            baked.watchPos = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
+            baked.dirty = 0
+            MTRN.Notify("Map", "Whole map loaded (" .. n .. " parts)", "Info")
         end)
     end
     MTRN.RenderEntireMap = renderEntireMap
+
+    workspace.DescendantAdded:Connect(function(inst)
+        if baked.full and inst:IsA("BasePart") and not inst:IsDescendantOf(mapFolder) then
+            baked.dirty = (baked.dirty or 0) + 1
+        end
+    end)
+    workspace.DescendantRemoving:Connect(function(inst)
+        if baked.full and inst:IsA("BasePart") and not inst:IsDescendantOf(mapFolder) then
+            baked.dirty = (baked.dirty or 0) + 1
+        end
+    end)
 
     MTRN.CaptureMap = function()
         local list = {}
@@ -5301,8 +5391,18 @@ do
             mapState.viewBig = bigZoom
             local zoom = mapState.zoom * 1.7
             aimWorldCam(focus, not showBig, showBig and bigZoom or miniZoom, nil)
-            if chunkChanged(hrp.Position) then
-                rebuildWorld(hrp.Position, math.max(mapState.zoom * 1.7, 240))
+            if not baked.full and not baked.busy then
+                renderEntireMap()
+            elseif baked.full and not baked.busy and tick() - (baked.watchAt or 0) > 6 then
+                baked.watchAt = tick()
+                local dirty = baked.dirty or 0
+                local flat = Vector3.new(hrp.Position.X, 0, hrp.Position.Z)
+                local moved = baked.watchPos and (flat - baked.watchPos).Magnitude or 0
+                baked.watchPos = flat
+                baked.dirty = 0
+                if dirty >= 180 and moved < 35 then
+                    renderEntireMap()
+                end
             end
         end
         if hrp and showMini then
@@ -5500,6 +5600,13 @@ do
         end
     end)
     dropBtn.MouseButton1Click:Connect(function()
+        local cam = workspace.CurrentCamera
+        if MTRN.InFreecam and MTRN.InFreecam() and cam then
+            local p = cam.CFrame.Position
+            addWaypoint(p)
+            MTRN.Notify("Map", "Waypoint at freecam", "Info")
+            return
+        end
         local hrp = getHRP()
         if not hrp then return end
         addWaypoint(hrp.Position)
